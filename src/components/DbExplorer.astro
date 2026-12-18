@@ -1,0 +1,1113 @@
+---
+// /db: a database client for the visitor's own databases, through the local bridge (public/db/db-bridge.py → the drivers):
+// PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB, Redis. Connection manager (passwords kept by the bridge only),
+// SSH / SSM tunnels, schema tree, editor with highlighting and completion, paged grid with CSV / JSON export, EXPLAIN,
+// protected row editing, MongoDB / DynamoDB native requests and documents, foreign keys as a graph.
+// Read-only unless the bridge runs with --write and the page is unlocked; every write is confirmed. Nothing goes through duvoux.net.
+interface Props {
+  lang: 'fr' | 'en' | 'es';
+}
+const { lang } = Astro.props;
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+const bridgeHash = createHash('sha256').update(readFileSync('public/db/db-bridge.py')).digest('hex').slice(0, 10);
+
+const S = {
+  fr: {
+    connectTitle: 'Connexion au pont local',
+    step1: 'Téléchargez le pont local', step1b: '(Python 3 ; installez les pilotes des moteurs voulus :', step1c: ') :',
+    step2: 'Lancez-le :', step2b: 'pour modifier des données :', step2c: 'autre port :',
+    step3: 'Ouvrez le lien qu’il affiche (il contient un jeton à usage unique), ou collez l’adresse et le jeton ci-dessous.',
+    address: 'Adresse du pont', token: 'Jeton', connect: 'Se connecter',
+    security: 'Votre navigateur parle directement au pont sur 127.0.0.1 ; vos bases, vos données et vos mots de passe ne passent jamais par duvoux.net. Les mots de passe sont saisis ici une fois puis gardés par le pont seul (trousseau du système si le paquet keyring est installé, sinon un fichier en mode 600), ou lus dans ~/.pgpass, ~/.my.cnf et vos variables d’environnement ; la page ne les reçoit jamais. Lecture seule par défaut : transactions en lecture seule, fichiers SQLite ouverts en lecture seule, find / aggregate / Query / Scan et commandes Redis de lecture uniquement. Avec --write, les écritures deviennent possibles une fois la page déverrouillée, chacune confirmée ici (et les destructrices en retapant le nom de la connexion). Le pont n’accepte que cette page, avec le jeton, et ne journalise ni mot de passe, ni valeur, ni requête. Ctrl+C l’arrête.',
+    secMore: 'Modèle de sécurité et empreinte du pont →',
+    browser: 'Chrome demande l’autorisation d’accéder aux appareils du réseau local : acceptez-la. Safari bloque ces connexions.',
+    disconnect: 'Déconnecter',
+  },
+  en: {
+    connectTitle: 'Connect to the local bridge',
+    step1: 'Download the local bridge', step1b: '(Python 3; install the drivers of the engines you need:', step1c: '):',
+    step2: 'Run it:', step2b: 'to change data:', step2c: 'other port:',
+    step3: 'Open the link it prints (it holds a one-time token), or paste the address and token below.',
+    address: 'Bridge address', token: 'Token', connect: 'Connect',
+    security: 'Your browser talks straight to the bridge on 127.0.0.1; your databases, your data and your passwords never go through duvoux.net. Passwords are typed here once, then kept by the bridge alone (the system keychain if the keyring package is installed, otherwise a mode-600 file), or read from ~/.pgpass, ~/.my.cnf and your environment variables; the page never gets them. Read-only by default: read-only transactions, SQLite files opened read-only, only find / aggregate / Query / Scan and Redis read commands. With --write, writes become possible once the page is unlocked, each one confirmed here (destructive ones by typing the connection’s name again). The bridge only accepts this page, with the token, and logs no password, value or query. Ctrl+C stops it.',
+    secMore: 'Security model and bridge fingerprint →',
+    browser: 'Chrome asks for permission to access devices on your local network: allow it. Safari blocks these connections.',
+    disconnect: 'Disconnect',
+  },
+  es: {
+    connectTitle: 'Conexión al puente local',
+    step1: 'Descargue el puente local', step1b: '(Python 3; instale los drivers de los motores que necesite:', step1c: '):',
+    step2: 'Ejecútelo:', step2b: 'para modificar datos:', step2c: 'otro puerto:',
+    step3: 'Abra el enlace que muestra (contiene un token de un solo uso), o pegue la dirección y el token abajo.',
+    address: 'Dirección del puente', token: 'Token', connect: 'Conectar',
+    security: 'Su navegador habla directamente con el puente en 127.0.0.1; sus bases, sus datos y sus contraseñas nunca pasan por duvoux.net. Las contraseñas se escriben aquí una vez y luego solo las guarda el puente (el llavero del sistema si el paquete keyring está instalado, si no un archivo en modo 600), o se leen de ~/.pgpass, ~/.my.cnf y sus variables de entorno; la página nunca las recibe. Solo lectura por defecto: transacciones de solo lectura, archivos SQLite abiertos en solo lectura, solo find / aggregate / Query / Scan y comandos Redis de lectura. Con --write, las escrituras son posibles una vez desbloqueada la página, cada una confirmada aquí (las destructivas escribiendo de nuevo el nombre de la conexión). El puente solo acepta esta página, con el token, y no registra ni contraseñas, ni valores, ni consultas. Ctrl+C lo detiene.',
+    secMore: 'Modelo de seguridad y huella del puente →',
+    browser: 'Chrome pide permiso para acceder a los dispositivos de la red local: acéptelo. Safari bloquea estas conexiones.',
+    disconnect: 'Desconectar',
+  },
+}[lang];
+
+const btn = 'border border-terminal-green/50 text-terminal-green hover:bg-terminal-green/10 rounded px-3 py-1 font-mono text-sm transition-colors disabled:opacity-40';
+const sbtn = 'border border-terminal-green/40 text-terminal-green hover:bg-terminal-green/10 rounded px-2 py-0.5 font-mono text-xs transition-colors disabled:opacity-40';
+const field = 'bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green font-mono text-sm focus:outline-none focus:border-terminal-green';
+const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text-terminal-cyan';
+---
+
+<div id="db" data-lang={lang} class="font-mono text-sm">
+  <section id="db-connect" class="border border-terminal-green/30 rounded p-4 mb-6" hidden>
+    <h2 class="text-lg text-terminal-green font-bold mb-3">{S.connectTitle}</h2>
+    <p id="db-connect-error" class="text-terminal-red mb-3" hidden></p>
+    <ol class="list-decimal ml-5 space-y-3 text-terminal-white">
+      <li>{S.step1} <a href={`/db/db-bridge.py?v=${bridgeHash}`} download="db-bridge.py" class="text-terminal-cyan underline">db-bridge.py</a> {S.step1b} <code class={code}>pip3 install "psycopg[binary]" pymysql pymongo redis boto3</code>{S.step1c}</li>
+      <li>{S.step2} <code class={code}>python3 db-bridge.py</code> <span class="text-terminal-dim">· {S.step2b} <code class={code}>--write</code> · {S.step2c} <code class={code}>--port 8795</code></span></li>
+      <li>{S.step3}</li>
+    </ol>
+    <form id="db-form" class="flex flex-wrap items-end gap-3 mt-4">
+      <label class="flex flex-col gap-1 text-terminal-dim">{S.address}<input id="db-addr" class={field} value="127.0.0.1:8795" autocomplete="off" /></label>
+      <label class="flex flex-col gap-1 text-terminal-dim grow">{S.token}<input id="db-token" class={field} type="password" autocomplete="off" spellcheck="false" /></label>
+      <button class={btn} type="submit">{S.connect}</button>
+    </form>
+    <p class="text-terminal-dim text-xs mt-4">🔒 {S.security} <a href={lang === 'fr' ? '/db/securite' : `/${lang}/db/securite`} class="text-terminal-cyan underline">{S.secMore}</a></p>
+    <p class="text-terminal-dim text-xs mt-1">{S.browser}</p>
+  </section>
+
+  <section id="db-app" hidden>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 border border-terminal-green/30 rounded px-3 py-2 mb-2 text-xs">
+      <span id="db-ver" class="font-bold text-terminal-yellow"></span>
+      <span id="db-mode" class="text-terminal-dim"></span>
+      <span id="db-store" class="text-terminal-dim truncate max-w-[36rem]"></span>
+      <span id="db-missing" class="text-terminal-dim"></span>
+      <button id="db-disconnect" class={`${sbtn} ml-auto`} type="button">{S.disconnect}</button>
+    </div>
+
+    <div class="grid gap-2 items-start lg:grid-cols-[19rem_minmax(0,1fr)]">
+      <aside class="border border-terminal-green/30 rounded p-2 text-xs flex flex-col gap-2 overflow-hidden" style="height: 74vh">
+        <div class="flex items-center gap-1">
+          <strong id="db-conns-title" class="text-terminal-green mr-auto"></strong>
+          <button id="db-add" class={sbtn} type="button"></button>
+          <button id="db-discover" class={sbtn} type="button"></button>
+        </div>
+        <div id="db-sugg" class="border border-terminal-cyan/30 rounded p-1" hidden></div>
+        <ul id="db-conns" class="space-y-0.5 max-h-[30%] overflow-y-auto shrink-0"></ul>
+        <div class="flex items-center gap-1 border-t border-terminal-green/20 pt-2">
+          <strong id="db-tree-title" class="text-terminal-green mr-auto"></strong>
+          <button id="db-tree-reload" class={sbtn} type="button" title="↻">↻</button>
+        </div>
+        <ul id="db-tree" class="db-tree overflow-auto grow min-h-0" role="tree"></ul>
+      </aside>
+
+      <div class="min-w-0 flex flex-col gap-2">
+        <div class="flex flex-wrap items-center gap-2 border border-terminal-green/30 rounded px-3 py-1.5 text-xs">
+          <span id="db-head" class="font-bold text-terminal-cyan"></span>
+          <span id="db-headver" class="text-terminal-dim"></span>
+          <label id="db-dbsel-wrap" class="flex items-center gap-1 text-terminal-dim" hidden><span id="db-dbsel-label"></span><select id="db-dbsel" class={field}></select></label>
+          <label id="db-schema-wrap" class="flex items-center gap-1 text-terminal-dim" hidden><span id="db-schema-label"></span><select id="db-schema" class={field}></select></label>
+          <button id="db-lock" class={sbtn} type="button"></button>
+          <nav id="db-tabs" class="ml-auto flex gap-1">
+            <button data-tab="query" class={sbtn} type="button"></button>
+            <button data-tab="rel" class={sbtn} type="button"></button>
+          </nav>
+        </div>
+
+        <div id="db-qpane" class="flex flex-col gap-2">
+          <div id="db-ddb" class="border border-terminal-green/30 rounded p-2 text-xs flex flex-col gap-2" hidden></div>
+          <div id="db-edwrap">
+            <div id="db-editor"></div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button id="db-run" class={btn} type="button" title="Ctrl/⌘+Enter"></button>
+            <button id="db-explain" class={sbtn} type="button"></button>
+            <button id="db-analyze" class={sbtn} type="button"></button>
+            <label class="flex items-center gap-1 text-terminal-dim"><span id="db-limit-label"></span>
+              <select id="db-limit" class={field}><option>100</option><option selected>1000</option><option>5000</option><option>20000</option></select></label>
+            <select id="db-hist" class={`${field} max-w-[16rem]`}></select>
+            <span id="db-msg" class="text-xs"></span>
+          </div>
+          <div id="db-out" class="border border-terminal-green/30 rounded min-h-[6rem]">
+            <div class="flex flex-wrap items-center gap-2 px-2 py-1 border-b border-terminal-green/20 text-xs">
+              <span id="db-rtabs" class="flex flex-wrap gap-1"></span>
+              <span id="db-meta" class="text-terminal-dim"></span>
+              <span class="ml-auto flex gap-1">
+                <button id="db-addrow" class={sbtn} type="button" hidden></button>
+                <button id="db-csv" class={sbtn} type="button" disabled></button>
+                <button id="db-json" class={sbtn} type="button" disabled></button>
+              </span>
+            </div>
+            <div id="db-pending" class="flex flex-wrap items-center gap-2 px-2 py-1 border-b border-terminal-yellow/40 text-xs text-terminal-yellow" hidden>
+              <span id="db-pending-n"></span>
+              <button id="db-apply" class={`${sbtn} border-terminal-yellow/60 text-terminal-yellow`} type="button"></button>
+              <button id="db-discard" class={sbtn} type="button"></button>
+            </div>
+            <div id="db-explain-out" class="p-2 text-xs" hidden></div>
+            <div id="db-grid" class="db-grid text-xs overflow-auto" style="max-height: 52vh"></div>
+          </div>
+        </div>
+
+        <div id="db-rpane" hidden>
+          <p id="db-rel-help" class="text-terminal-dim text-xs mb-1"></p>
+          <div id="db-graph" class="relative border border-terminal-green/30 rounded bg-black/30" style="height: 62vh"></div>
+          <p id="db-rel-info" class="text-terminal-dim text-xs mt-1"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <dialog id="db-dlg-conn" class="db-dlg">
+    <form id="db-cf" method="dialog" class="flex flex-col gap-2 text-xs"></form>
+  </dialog>
+  <dialog id="db-dlg-confirm" class="db-dlg">
+    <form method="dialog" class="flex flex-col gap-2 text-xs">
+      <h3 id="db-cfm-title" class="text-sm font-bold"></h3>
+      <ul id="db-cfm-list" class="space-y-1 max-h-[50vh] overflow-auto"></ul>
+      <label id="db-cfm-name-wrap" class="flex flex-col gap-1 text-terminal-red"><span id="db-cfm-name-label"></span><input id="db-cfm-name" class={field} autocomplete="off" spellcheck="false" /></label>
+      <div class="flex justify-end gap-2"><button id="db-cfm-cancel" value="cancel" class={sbtn}></button><button id="db-cfm-ok" value="ok" class={`${sbtn} border-terminal-red/60 text-terminal-red`}></button></div>
+    </form>
+  </dialog>
+  <dialog id="db-dlg-doc" class="db-dlg wide">
+    <form method="dialog" class="flex flex-col gap-2 text-xs">
+      <h3 id="db-doc-title" class="text-sm font-bold text-terminal-green"></h3>
+      <textarea id="db-doc-ta" class={`${field} text-xs`} rows="22" spellcheck="false"></textarea>
+      <p id="db-doc-err" class="text-terminal-red" hidden></p>
+      <div class="flex justify-end gap-2"><button value="cancel" id="db-doc-cancel" class={sbtn}></button><button id="db-doc-save" value="ok" class={sbtn}></button></div>
+    </form>
+  </dialog>
+</div>
+
+<style is:global>
+  #db .db-ed { position: relative; height: 13rem; min-height: 5rem; resize: vertical; overflow: hidden; border: 1px solid color-mix(in srgb, var(--t-green) 30%, transparent); border-radius: 4px; background: rgba(0, 0, 0, .35); }
+  #db.unlocked .db-ed { border-color: color-mix(in srgb, var(--t-red) 60%, transparent); }
+  #db .db-ed-hl, #db .db-ed-ta { position: absolute; inset: 0; margin: 0; padding: .5rem .6rem; font: 13px/1.5 'JetBrains Mono', ui-monospace, monospace; white-space: pre; tab-size: 2; overflow: auto; border: 0; }
+  #db .db-ed-hl { color: var(--t-white); pointer-events: none; overflow: hidden; }
+  #db .db-ed-ta { color: transparent; background: transparent; caret-color: var(--t-green); resize: none; outline: none; }
+  #db .db-ed-ta::placeholder { color: var(--t-gray); }
+  #db .db-ed-ta::selection { background: color-mix(in srgb, var(--t-cyan) 30%, transparent); color: transparent; }
+  #db .db-ed-pop { position: absolute; z-index: 20; min-width: 13rem; max-width: 26rem; max-height: 14rem; overflow-y: auto; background: var(--t-bg); border: 1px solid color-mix(in srgb, var(--t-green) 50%, transparent); border-radius: 4px; font-size: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.5); }
+  #db .db-ed-pop li { display: flex; gap: .75rem; justify-content: space-between; padding: 1px 8px; cursor: pointer; color: var(--t-white); }
+  #db .db-ed-pop li em { color: var(--t-gray); font-style: normal; }
+  #db .db-ed-pop li.on { background: color-mix(in srgb, var(--t-green) 20%, transparent); color: var(--t-green); }
+  #db .hl-k { color: var(--t-cyan); } #db .hl-s { color: var(--t-yellow); } #db .hl-n { color: #c792ea; } #db .hl-c { color: var(--t-gray); font-style: italic; }
+  #db .hl-f { color: var(--t-blue); } #db .hl-q { color: var(--t-green); } #db .hl-o { color: #ff79c6; }
+  #db .db-tree ul { margin-left: .9rem; border-left: 1px dotted color-mix(in srgb, var(--t-green) 25%, transparent); padding-left: .25rem; }
+  #db .db-tree li > div { display: flex; align-items: baseline; gap: .3rem; padding: 0 .2rem; border-radius: 3px; cursor: pointer; white-space: nowrap; }
+  #db .db-tree li > div:hover { background: color-mix(in srgb, var(--t-green) 10%, transparent); }
+  #db .db-tree .tw { width: .8rem; color: var(--t-gray); flex: none; }
+  #db .db-tree .nm { color: var(--t-white); }
+  #db .db-tree .pk .nm { color: var(--t-yellow); }
+  #db .db-tree .dt { color: var(--t-gray); overflow: hidden; text-overflow: ellipsis; }
+  #db .db-tree .acts { margin-left: auto; display: none; gap: .2rem; }
+  #db .db-tree li > div:hover .acts { display: inline-flex; }
+  #db .db-tree .acts button { color: var(--t-cyan); padding: 0 .2rem; }
+  #db .db-grid .db-pager { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .25rem .5rem; color: var(--t-gray); position: sticky; left: 0; }
+  #db .db-grid .db-pager button { color: var(--t-green); border: 1px solid color-mix(in srgb, var(--t-green) 35%, transparent); border-radius: 3px; padding: 0 .4rem; }
+  #db .db-grid .db-pager button:disabled { opacity: .35; }
+  #db .db-grid .db-seg button.on { background: color-mix(in srgb, var(--t-green) 20%, transparent); }
+  #db .db-table { border-collapse: collapse; white-space: nowrap; }
+  #db .db-table th { position: sticky; top: 0; background: var(--t-bg); color: var(--t-yellow); text-align: left; padding: 2px 8px; cursor: pointer; border-bottom: 1px solid color-mix(in srgb, var(--t-green) 30%, transparent); }
+  #db .db-table td { padding: 1px 8px; border-bottom: 1px solid color-mix(in srgb, var(--t-green) 8%, transparent); color: var(--t-white); max-width: 28rem; overflow: hidden; text-overflow: ellipsis; }
+  #db .db-table tr:hover td { background: color-mix(in srgb, var(--t-green) 6%, transparent); }
+  #db .db-table td.dirty, #db .db-table tr.dirty td.dirty { background: color-mix(in srgb, var(--t-yellow) 18%, transparent); }
+  #db .db-table tr.gone td { text-decoration: line-through; opacity: .5; }
+  #db .db-table tr.new td, #db .db-docs li.new { background: color-mix(in srgb, var(--t-green) 12%, transparent); }
+  #db .db-table .db-act { width: 1%; } #db .db-table .db-act button { color: var(--t-red); padding: 0 .2rem; }
+  #db .db-null { color: var(--t-gray); font-style: italic; } #db .db-num { color: #c792ea; } #db .db-obj { color: var(--t-cyan); } #db .db-bool { color: var(--t-blue); }
+  #db .db-cell-in { background: var(--t-bg); color: var(--t-green); border: 1px solid var(--t-green); padding: 0 4px; min-width: 8rem; width: 100%; font: inherit; }
+  #db .db-docs { padding: .25rem .5rem; display: flex; flex-direction: column; gap: .4rem; }
+  #db .db-docs li { position: relative; border: 1px solid color-mix(in srgb, var(--t-green) 18%, transparent); border-radius: 4px; padding: .3rem .5rem; }
+  #db .db-docs li.dirty { border-color: color-mix(in srgb, var(--t-yellow) 60%, transparent); } #db .db-docs li.gone { opacity: .45; text-decoration: line-through; }
+  #db .db-docs pre { white-space: pre-wrap; word-break: break-word; color: var(--t-white); max-height: 20rem; overflow: auto; }
+  #db .db-doc-acts { position: absolute; right: .4rem; top: .3rem; display: flex; gap: .3rem; } #db .db-doc-acts button { color: var(--t-cyan); }
+  #db .db-empty { padding: .75rem; color: var(--t-gray); }
+  #db .db-rtab { border: 1px solid color-mix(in srgb, var(--t-green) 30%, transparent); border-radius: 3px; padding: 0 .4rem; color: var(--t-green); }
+  #db .db-rtab.on { background: color-mix(in srgb, var(--t-green) 20%, transparent); } #db .db-rtab.err { color: var(--t-red); border-color: color-mix(in srgb, var(--t-red) 50%, transparent); }
+  #db .db-graph { width: 100%; height: 100%; color: var(--t-gray); cursor: grab; touch-action: none; }
+  #db .db-g-link { stroke: color-mix(in srgb, var(--t-cyan) 60%, transparent); stroke-width: 1.4; fill: none; }
+  #db .db-g-label { fill: var(--t-gray); font-size: 10px; font-family: 'JetBrains Mono', monospace; }
+  #db .db-g-node rect { fill: var(--t-bg); stroke: var(--t-green); stroke-width: 1.2; }
+  #db .db-g-node.lone rect { stroke: var(--t-gray); stroke-dasharray: 3 2; }
+  #db .db-g-node text { fill: var(--t-white); font-size: 12px; font-family: 'JetBrains Mono', monospace; pointer-events: none; }
+  #db .db-g-node { cursor: pointer; } #db .db-g-node:hover rect { fill: color-mix(in srgb, var(--t-green) 15%, var(--t-bg)); }
+  #db .db-conn { display: flex; align-items: center; gap: .35rem; padding: 1px 4px; border-radius: 3px; cursor: pointer; }
+  #db .db-conn:hover { background: color-mix(in srgb, var(--t-green) 10%, transparent); }
+  #db .db-conn.on { background: color-mix(in srgb, var(--t-green) 18%, transparent); }
+  #db .db-conn .dot { width: .55rem; height: .55rem; border-radius: 50%; flex: none; }
+  #db .db-conn .ed { margin-left: auto; color: var(--t-cyan); visibility: hidden; } #db .db-conn:hover .ed { visibility: visible; }
+  #db .db-dlg { background: var(--t-bg); color: var(--t-white); border: 1px solid color-mix(in srgb, var(--t-green) 50%, transparent); border-radius: 6px; padding: 1rem; width: min(40rem, 94vw); }
+  #db .db-dlg.wide { width: min(60rem, 96vw); }
+  #db .db-dlg::backdrop { background: rgba(0, 0, 0, .6); }
+  #db .db-dlg label { display: flex; flex-direction: column; gap: 2px; color: var(--t-gray); }
+  #db .db-dlg label.row { flex-direction: row; align-items: center; gap: .4rem; }
+  #db .db-dlg input, #db .db-dlg select { font-size: 12px; }
+  #db .db-plan .hot { color: var(--t-yellow); } #db .db-plan .bad { color: var(--t-red); }
+</style>
+
+<script>
+  import { api, loadBridge, saveBridge, BridgeError, escapeHtml as esc, toCsv, download, type Bridge, type BridgeInfo, type Conn, type EngineInfo, type TreeNode, type Result, type Suggestion, type ConfirmInfo, type Explain, type Relations, type DdbDescribe, type Tunnel } from '../lib/db';
+  import { Editor } from '../lib/dbEditor';
+  import { Grid, jsonHtml, type Change } from '../lib/dbGrid';
+  import { FkGraph } from '../lib/dbGraph';
+  import { TEXT, type Lang } from '../lib/dbText';
+
+  const root = document.getElementById('db')!;
+  const lang = root.dataset.lang as Lang;
+  const T = TEXT[lang];
+  const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
+  const ls = { get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* full or blocked */ } } };
+  const COLORS = ['#00ff41', '#00d4ff', '#ffd700', '#ff7b00', '#ff4444', '#c792ea', '#9ca3af'];
+  const ICON: Record<string, string> = { database: '🗄', schema: '▤', table: '▦', view: '◫', column: '·', index: '⚡', fk: '↗', collection: '▦', field: '·', key: '🔑', group: '▸', info: 'ⓘ' };
+
+  let bridge: Bridge | null = null;
+  let info: BridgeInfo;
+  let conns: Conn[] = [];
+  let active: Conn | null = null;
+  let curDb = '', curSchema = '';
+  let tab: 'query' | 'rel' = 'query';
+  const unlocked = new Set<string>();
+  const treeCache = new Map<string, TreeNode[]>();
+  const tablePaths = new Map<string, string[]>();
+  let results: Result[] = [];
+  let shown = 0;
+  /** what the grid shows when it is a browsed table / collection / key (server pages) */
+  let browsing: { ref: Record<string, any>; offset: number; keys: any[] } | null = null;
+  let ddbMode: 'partiql' | 'query' | 'scan' = 'query';
+  let ddbDesc: DdbDescribe | null = null;
+  let ddbKeys: any[] = [];
+
+  const editor = new Editor($('db-editor'));
+  const grid = new Grid($('db-grid'), T.grid);
+  const graph = new FkGraph($('db-graph'));
+
+  const engineOf = (c: Conn | null): EngineInfo | undefined => (c ? info.engines.find((e) => e.id === c.engine) : undefined);
+  const can = (what: string) => !!engineOf(active)?.can.includes(what);
+  const writeOk = () => !!active && info.write && !active.readOnly;
+  const isUnlocked = () => !!active && writeOk() && unlocked.has(active.id);
+
+  function msg(text: string, kind: 'ok' | 'err' | 'dim' = 'dim') {
+    const m = $('db-msg');
+    m.textContent = text;
+    m.className = `text-xs ${kind === 'err' ? 'text-terminal-red' : kind === 'ok' ? 'text-terminal-green' : 'text-terminal-dim'}`;
+  }
+  function errText(e: unknown): string {
+    if (e instanceof BridgeError) {
+      if (e.status === 0) return T.unreachable.replace('{a}', bridge?.base.replace('http://', '') ?? '');
+      if (e.status === 401) return T.badToken;
+      return e.status === 403 && e.data?.denied ? `${T.denied} : ${e.message}` : e.message;
+    }
+    return String((e as Error)?.message ?? e);
+  }
+
+  // ── Bridge connection ──
+  function showConnect(err = '') {
+    $('db-app').hidden = true;
+    $('db-connect').hidden = false;
+    const p = $('db-connect-error');
+    p.hidden = !err;
+    p.textContent = err;
+  }
+  $('db-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const addr = $<HTMLInputElement>('db-addr').value.trim().replace(/^https?:\/\//, '');
+    const token = $<HTMLInputElement>('db-token').value.trim();
+    if (!addr || !token) return;
+    bridge = { base: `http://${addr}`, token };
+    saveBridge(bridge);
+    start();
+  });
+  $('db-disconnect').addEventListener('click', () => { saveBridge(null); bridge = null; active = null; showConnect(); });
+
+  async function start() {
+    bridge = loadBridge();
+    if (!bridge) return showConnect();
+    try {
+      info = await api<BridgeInfo>(bridge, '/bridge');
+    } catch (e) {
+      return showConnect(errText(e));
+    }
+    $('db-connect').hidden = true;
+    $('db-app').hidden = false;
+    $('db-ver').textContent = `db-bridge ${info.version}`;
+    $('db-mode').innerHTML = info.write ? `<span class="text-terminal-red">⚠ ${esc(T.rw)}</span>` : esc(T.ro);
+    $('db-store').textContent = `${T.store} ${info.store}${info.keychain ? ' · ' + T.keychain : ''}`;
+    $('db-store').title = $('db-store').textContent!;
+    const miss = info.engines.filter((e) => !e.available);
+    $('db-missing').textContent = miss.map((e) => `✗ ${e.label}: pip3 install ${e.pip}`).join(' · ');
+    await loadConns();
+    const last = ls.get('db-active');
+    const c = conns.find((x) => x.id === last) ?? (conns.length === 1 ? conns[0] : null);
+    if (c) select(c);
+    else renderHead();
+  }
+
+  // ── Connections ──
+  $('db-conns-title').textContent = T.conns;
+  $('db-add').textContent = T.add;
+  $('db-discover').textContent = T.discover;
+  $('db-tree-title').textContent = T.tree;
+  async function loadConns() {
+    const r = await api<{ connections: Conn[] }>(bridge!, '/connections');
+    conns = r.connections.sort((a, b) => a.name.localeCompare(b.name));
+    renderConns();
+  }
+  function renderConns() {
+    const ul = $('db-conns');
+    if (!conns.length) { ul.innerHTML = `<li class="text-terminal-dim p-1">${esc(T.noConns)}</li>`; return; }
+    ul.innerHTML = conns.map((c) => {
+      const e = engineOf(c);
+      return `<li class="db-conn${c.id === active?.id ? ' on' : ''}" data-id="${esc(c.id)}" title="${esc(e?.label ?? c.engine)}"><span class="dot" style="background:${esc(c.color || '#00ff41')}"></span><span class="truncate">${esc(c.name)}</span><span class="text-terminal-gray">${esc(e?.label.split(' ')[0] ?? c.engine)}</span>${c.readOnly ? '<span title="read-only">🔒</span>' : ''}${e && !e.available ? '<span class="text-terminal-red" title="driver">✗</span>' : ''}<button type="button" class="ed" data-edit="${esc(c.id)}" title="${esc(T.editConn)}">✎</button></li>`;
+    }).join('');
+  }
+  $('db-conns').addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const ed = t.closest('[data-edit]') as HTMLElement | null;
+    if (ed) { openConnDialog(conns.find((c) => c.id === ed.dataset.edit)!); return; }
+    const li = t.closest('[data-id]') as HTMLElement | null;
+    if (li) select(conns.find((c) => c.id === li.dataset.id)!);
+  });
+  $('db-add').addEventListener('click', () => openConnDialog(null));
+  $('db-discover').addEventListener('click', async () => {
+    const box = $('db-sugg');
+    if (!box.hidden) { box.hidden = true; return; }
+    box.hidden = false;
+    box.textContent = T.loading;
+    try {
+      const r = await api<{ suggestions: Suggestion[] }>(bridge!, '/discover');
+      box.innerHTML = `<p class="text-terminal-dim mb-1">${esc(T.suggestions)}</p>` + (r.suggestions.length ? `<ul>${r.suggestions.map((s, i) => `<li><button type="button" data-s="${i}" class="text-left text-terminal-cyan hover:underline">${esc(s.name ?? '')}</button> <span class="text-terminal-gray">${esc(s.source)}</span></li>`).join('')}</ul>` : `<p>${esc(T.none)}</p>`);
+      box.onclick = (ev) => {
+        const b = (ev.target as HTMLElement).closest('[data-s]') as HTMLElement | null;
+        if (!b) return;
+        const s = r.suggestions[Number(b.dataset.s)];
+        const { source: _s, ...rest } = s;
+        openConnDialog(null, rest as Partial<Conn>);
+      };
+    } catch (e) { box.textContent = errText(e); }
+  });
+
+  // ── Connection dialog ──
+  function openConnDialog(c: Conn | null, preset: Partial<Conn> = {}) {
+    const dlg = $<HTMLDialogElement>('db-dlg-conn');
+    const f = $<HTMLFormElement>('db-cf');
+    const cur: Partial<Conn> = c ? { ...c } : { engine: info.engines.find((e) => e.available)?.id ?? 'postgres', color: COLORS[conns.length % COLORS.length], ...preset };
+    const draw = () => {
+      const e = info.engines.find((x) => x.id === cur.engine)!;
+      const has = (k: string) => e.fields.includes(k);
+      const inp = (k: string, type = 'text', extra = '') => `<label>${esc(T.f[k] ?? k)}<input name="${k}" type="${type}" value="${esc(String((cur as any)[k] ?? ''))}" autocomplete="off" spellcheck="false" ${extra} class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green"/></label>`;
+      const t: Tunnel = (cur.tunnel ?? { type: '' }) as Tunnel;
+      const src = c?.passwordSource ? (T.src[c.passwordSource.split(':')[0]] ?? c.passwordSource) + (c.passwordSource.includes(':') ? ' ' + c.passwordSource.split(':')[1] : '') : '';
+      f.innerHTML = `<h3 class="text-sm font-bold text-terminal-green">${esc(c ? c.name : T.add)}</h3>
+        <div class="grid grid-cols-2 gap-2">
+          ${inp('name')}
+          <label>${esc(T.f.engine)}<select name="engine" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green">${info.engines.map((x) => `<option value="${x.id}" ${x.id === cur.engine ? 'selected' : ''}>${esc(x.label)}${x.available ? '' : ' — ' + esc(T.missing(x.pip))}</option>`).join('')}</select></label>
+        </div>
+        ${e.available ? '' : `<p class="text-terminal-red">${esc(T.missing(e.pip))}</p>`}
+        ${has('uri') ? inp('uri', 'text', 'placeholder="mongodb+srv://user:…@cluster/db"') : ''}
+        <div class="grid grid-cols-[1fr_6rem] gap-2">${has('host') ? inp('host', 'text', 'placeholder="127.0.0.1"') : ''}${has('port') ? inp('port', 'number', `placeholder="${e.port}"`) : ''}</div>
+        ${has('path') ? inp('path', 'text', 'placeholder="~/data/app.sqlite"') : ''}
+        <div class="grid grid-cols-2 gap-2">${has('user') ? inp('user') : ''}${has('database') ? inp('database', 'text', e.id === 'redis' ? 'placeholder="0"' : '') : ''}</div>
+        ${has('profile') ? `<div class="grid grid-cols-3 gap-2">${inp('profile', 'text', 'placeholder="default"')}${inp('region', 'text', 'placeholder="eu-west-3"')}${inp('endpoint', 'text', 'placeholder="http://localhost:8000"')}</div>` : ''}
+        ${has('password') ? `<div class="border border-terminal-green/20 rounded p-2 flex flex-col gap-1">
+          <label>${esc(T.f.password)}<input name="password" type="password" autocomplete="new-password" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green" placeholder="${esc(c?.hasPassword ? T.pwKnown(src) : '')}"/></label>
+          <label class="row"><input type="checkbox" name="remember" checked/> ${esc(T.remember(info.keychain))}</label>
+          ${c?.hasPassword ? `<label class="row"><input type="checkbox" name="forget"/> ${esc(T.forget)}</label>` : ''}
+          ${inp('passwordEnv', 'text', 'placeholder="PROD_DB_PASSWORD"').replace(esc(T.f.passwordEnv ?? 'passwordEnv'), esc(T.envVar))}
+        </div>` : ''}
+        ${has('sslmode') ? `<label>${esc(T.f.sslmode)}<select name="sslmode" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green">${['', 'disable', 'prefer', 'require', 'verify-ca', 'verify-full'].map((m) => `<option ${m === (cur.sslmode ?? '') ? 'selected' : ''}>${m}</option>`).join('')}</select></label>` : ''}
+        ${has('tls') ? `<label class="row"><input type="checkbox" name="tls" ${cur.tls ? 'checked' : ''}/> ${esc(T.f.tls)}</label>` : ''}
+        ${has('authSource') ? inp('authSource', 'text', 'placeholder="admin"') : ''}
+        ${has('tunnel') ? `<div class="border border-terminal-green/20 rounded p-2 flex flex-col gap-1">
+          <label>${esc(T.f.tunnel)}<select name="ttype" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green">
+            <option value="">${esc(T.tunnel.none)}</option><option value="ssh" ${t.type === 'ssh' ? 'selected' : ''} ${info.ssh ? '' : 'disabled'}>${esc(T.tunnel.ssh)}${info.ssh ? '' : ' — ' + esc(T.tunnel.noSsh)}</option><option value="ssm" ${t.type === 'ssm' ? 'selected' : ''} ${info.ssm ? '' : 'disabled'}>${esc(T.tunnel.ssm)}${info.ssm ? '' : ' — ' + esc(T.tunnel.noSsm)}</option></select></label>
+          ${t.type === 'ssh' ? `<p class="text-terminal-dim">${esc(T.tunnel.sshNote)}</p><div class="grid grid-cols-[1fr_5rem_1fr] gap-2"><label>bastion<input name="t_host" value="${esc(t.host ?? '')}" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green" placeholder="bastion.example.com"/></label><label>port<input name="t_port" type="number" value="${esc(String(t.port ?? ''))}" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green" placeholder="22"/></label><label>${esc(T.f.user)}<input name="t_user" value="${esc(t.user ?? '')}" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green"/></label></div><label>key<input name="t_key" value="${esc(t.key ?? '')}" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green" placeholder="~/.ssh/id_ed25519"/></label>` : ''}
+          ${t.type === 'ssm' ? `<p class="text-terminal-dim">${esc(T.tunnel.ssmNote)}</p><div class="grid grid-cols-3 gap-2"><label>instance<input name="t_target" value="${esc(t.target ?? '')}" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green" placeholder="i-0123456789abcdef0"/></label><label>${esc(T.f.profile)}<input name="t_profile" value="${esc(t.profile ?? '')}" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green"/></label><label>${esc(T.f.region)}<input name="t_region" value="${esc(t.region ?? '')}" class="bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green"/></label></div>` : ''}
+        </div>` : ''}
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="row"><input type="checkbox" name="readOnly" ${cur.readOnly ? 'checked' : ''}/> ${esc(T.readOnlyConn)}</label>
+          <label class="row">${esc(T.color)} ${COLORS.map((col) => `<input type="radio" name="color" value="${col}" ${col === (cur.color || COLORS[0]) ? 'checked' : ''} style="accent-color:${col}"/>`).join('')}</label>
+        </div>
+        <p id="db-cf-msg" class="text-xs"></p>
+        <div class="flex flex-wrap justify-end gap-2">
+          ${c ? `<button type="button" data-act="del" class="border border-terminal-red/50 text-terminal-red rounded px-2 py-0.5 mr-auto">${esc(T.del)}</button>` : ''}
+          <button type="button" data-act="test" class="border border-terminal-cyan/50 text-terminal-cyan rounded px-2 py-0.5">${esc(T.test)}</button>
+          <button value="cancel" class="border border-terminal-green/40 text-terminal-green rounded px-2 py-0.5">${esc(T.cancel)}</button>
+          <button type="button" data-act="save" class="border border-terminal-green/60 text-terminal-green rounded px-2 py-0.5 font-bold">${esc(T.save)}</button>
+        </div>`;
+    };
+    /** the form's values into `cur`, then the connection and password to send */
+    const read = () => {
+      const fd = new FormData(f);
+      for (const k of ['name', 'host', 'path', 'user', 'database', 'uri', 'profile', 'region', 'endpoint', 'authSource', 'sslmode', 'passwordEnv']) if (fd.has(k)) (cur as any)[k] = String(fd.get(k)).trim();
+      if (fd.has('port')) cur.port = fd.get('port') ? Number(fd.get('port')) : '';
+      cur.tls = fd.get('tls') === 'on';
+      cur.readOnly = fd.get('readOnly') === 'on';
+      cur.color = String(fd.get('color') || cur.color || COLORS[0]);
+      if (fd.has('ttype')) {
+        const type = String(fd.get('ttype')) as Tunnel['type'];
+        const o: Tunnel = { type };
+        if (type === 'ssh') Object.assign(o, { host: String(fd.get('t_host') ?? cur.tunnel?.host ?? ''), port: fd.get('t_port') ? Number(fd.get('t_port')) : '', user: String(fd.get('t_user') ?? cur.tunnel?.user ?? ''), key: String(fd.get('t_key') ?? cur.tunnel?.key ?? '') });
+        if (type === 'ssm') Object.assign(o, { target: String(fd.get('t_target') ?? cur.tunnel?.target ?? ''), profile: String(fd.get('t_profile') ?? cur.tunnel?.profile ?? ''), region: String(fd.get('t_region') ?? cur.tunnel?.region ?? '') });
+        cur.tunnel = o;
+      }
+      const { hasPassword: _h, passwordSource: _p, ...conn } = cur as Conn;
+      return { conn: { ...conn, name: conn.name || engineOf(cur as Conn)?.label || 'db' }, password: String(fd.get('password') ?? ''), remember: fd.get('remember') === 'on', forget: fd.get('forget') === 'on' };
+    };
+    draw();
+    f.onchange = (ev) => {
+      const n = (ev.target as HTMLInputElement).name;
+      if (n === 'engine' || n === 'ttype') {
+        read();
+        if (n === 'engine') { cur.engine = (ev.target as HTMLSelectElement).value; cur.port = ''; }
+        draw();
+      }
+    };
+    f.onclick = async (ev) => {
+      const b = (ev.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
+      if (!b) return;
+      const out = f.querySelector('#db-cf-msg') as HTMLElement;
+      const r = read();
+      out.className = 'text-xs text-terminal-dim';
+      out.textContent = T.loading;
+      try {
+        if (b.dataset.act === 'test') {
+          const t = await api<{ version: string; ms: number }>(bridge!, '/connect', { id: c?.id, conn: r.conn, password: r.password || undefined });
+          out.className = 'text-xs text-terminal-green';
+          out.textContent = T.testOk(t.version, t.ms);
+        } else if (b.dataset.act === 'save') {
+          const s = await api<{ connection: Conn }>(bridge!, '/connections/save', { conn: r.conn, password: r.password || undefined, remember: r.remember, forgetPassword: r.forget });
+          dlg.close();
+          await loadConns();
+          select(conns.find((x) => x.id === s.connection.id)!);
+        } else if (b.dataset.act === 'del' && c) {
+          if (!window.confirm(T.delAsk(c.name))) { out.textContent = ''; return; }
+          await api(bridge!, '/connections/delete', { id: c.id });
+          dlg.close();
+          if (active?.id === c.id) { active = null; renderHead(); $('db-tree').innerHTML = ''; grid.clear(); }
+          await loadConns();
+        }
+      } catch (e) {
+        out.className = 'text-xs text-terminal-red';
+        out.textContent = errText(e);
+      }
+    };
+    dlg.showModal();
+  }
+
+  // ── Active connection ──
+  function renderHead() {
+    const e = engineOf(active);
+    $('db-head').textContent = active ? active.name : '';
+    $('db-headver').textContent = active ? e?.label ?? '' : '';
+    const lock = $<HTMLButtonElement>('db-lock');
+    lock.hidden = !active;
+    lock.disabled = !writeOk();
+    lock.textContent = isUnlocked() ? T.unlock : T.lock;
+    lock.title = !info?.write ? T.noWrite : active?.readOnly ? T.connRo : T.lockHint;
+    lock.className = lock.className.replace(/ ?(text|border)-terminal-red(\/\d+)?/g, '') + (isUnlocked() ? ' text-terminal-red border-terminal-red/60' : '');
+    root.classList.toggle('unlocked', isUnlocked());
+    grid.unlocked = isUnlocked();
+    grid.render();
+    $('db-addrow').hidden = !(grid.editable && isUnlocked());
+    const rel = document.querySelector<HTMLButtonElement>('#db-tabs [data-tab="rel"]')!;
+    rel.hidden = !can('relations');
+    if (!can('relations') && tab === 'rel') setTab('query');
+    $('db-explain').hidden = !can('explain');
+    $('db-analyze').hidden = !can('explain');
+    $('db-dbsel-wrap').hidden = !active || !['postgres', 'mysql', 'mongodb', 'redis'].includes(active.engine);
+    $('db-schema-wrap').hidden = active?.engine !== 'postgres';
+    renderConns();
+  }
+  $('db-lock').addEventListener('click', () => {
+    if (!active || !writeOk()) return;
+    if (unlocked.has(active.id)) unlocked.delete(active.id); else unlocked.add(active.id);
+    renderHead();
+  });
+
+  async function select(c: Conn) {
+    if (grid.pending && !window.confirm(T.pending(grid.pending) + ' — ' + T.discard + ' ?')) return;
+    saveEditor();
+    active = c;
+    ls.set('db-active', c.id);
+    curDb = ''; curSchema = '';
+    treeCache.clear(); tablePaths.clear(); editor.names.clear();
+    results = []; browsing = null; grid.clear(); $('db-meta').textContent = ''; $('db-rtabs').innerHTML = ''; $('db-explain-out').hidden = true;
+    const e = engineOf(c)!;
+    editor.setLang(e.lang, T.ph[e.lang]);
+    editor.value = ls.get(`db-ed:${c.id}`) ?? '';
+    renderHist();
+    renderHead();
+    $('db-ddb').hidden = c.engine !== 'dynamodb';
+    $('db-tree').innerHTML = `<li class="text-terminal-dim">${esc(T.loading)}</li>`;
+    msg(T.loading);
+    try {
+      const r = await api<{ version: string; db: string }>(bridge!, '/connect', { id: c.id });
+      if (active !== c) return;
+      $('db-headver').textContent = `${e.label} · ${r.version}`;
+      curDb = r.db || '';
+      msg('');
+      await loadRoot();
+      if (c.engine === 'dynamodb') renderDdb();
+      if (tab === 'rel') loadRelations();
+    } catch (err) {
+      if (active !== c) return;
+      $('db-tree').innerHTML = `<li class="text-terminal-red whitespace-normal">${esc(errText(err))}</li>`;
+      msg(errText(err), 'err');
+      // a refused login: the form, to type the password
+      if (err instanceof BridgeError && /auth|password|denied|login/i.test(err.message) && engineOf(c)?.fields.includes('password')) openConnDialog(c);
+    }
+  }
+
+  // ── Schema tree ──
+  const pkey = (p: string[]) => JSON.stringify(p);
+  async function nodes(path: string[]): Promise<TreeNode[]> {
+    const k = pkey(path);
+    if (!treeCache.has(k)) {
+      const r = await api<{ nodes: TreeNode[] }>(bridge!, '/tree', { id: active!.id, path });
+      treeCache.set(k, r.nodes);
+      learn(r.nodes, path);
+    }
+    return treeCache.get(k)!;
+  }
+  /** names for the completion */
+  function learn(ns: TreeNode[], path: string[]) {
+    const parent = path[path.length - 1];
+    for (const n of ns) {
+      if (n.ref && ['table', 'view', 'collection'].includes(n.kind)) {
+        editor.names.set(`${n.kind}:${n.name}`, { label: n.name, kind: n.kind, detail: n.detail });
+        tablePaths.set(n.name, n.path);
+      } else if (n.kind === 'column' || n.kind === 'field') {
+        editor.names.set(`col:${parent}.${n.name}`, { label: n.name, kind: n.kind === 'field' ? 'field' : n.detail.split(' ')[0], parent, detail: n.detail });
+      } else if (n.kind === 'key' && editor.names.size < 3000) {
+        editor.names.set(`key:${n.name}`, { label: n.name, kind: 'key', detail: n.detail });
+      }
+    }
+    editor.refresh();
+  }
+  editor.onMember = async (parent) => {
+    const p = tablePaths.get(parent) ?? tablePaths.get(parent.replace(/^"|"$/g, ''));
+    if (!p || treeCache.has(pkey(p))) return;
+    try { await nodes(p); } catch { /* not a table */ }
+  };
+
+  async function loadRoot() {
+    const ul = $('db-tree');
+    const root0 = await nodes([]);
+    const e = active!.engine;
+    if (['postgres', 'mysql', 'mongodb', 'redis'].includes(e)) {
+      const dbs = root0.map((n) => n.name);
+      const sys = new Set(['information_schema', 'mysql', 'performance_schema', 'sys', 'admin', 'config', 'local', 'postgres']);
+      if (!curDb || !dbs.includes(curDb)) curDb = (e === 'redis' ? `db${active!.database || 0}` : '') || dbs.find((d) => !sys.has(d)) || dbs[0] || '';
+      if (e === 'redis' && !dbs.includes(curDb)) curDb = dbs[0] ?? 'db0';
+      $('db-dbsel-label').textContent = T.db;
+      $<HTMLSelectElement>('db-dbsel').innerHTML = dbs.map((d) => `<option ${d === curDb ? 'selected' : ''}>${esc(d)}</option>`).join('');
+    }
+    ul.innerHTML = '';
+    ul.appendChild(branch(root0));
+    // open the current database (and the schema for PostgreSQL), and learn its tables for the completion
+    if (curDb && ['postgres', 'mysql', 'mongodb', 'redis'].includes(e)) await openPath([curDb]);
+    if (e === 'postgres' && curDb) {
+      const schemas = (await nodes([curDb])).map((n) => n.name);
+      curSchema = schemas.includes(curSchema) ? curSchema : schemas.includes('public') ? 'public' : schemas[0] ?? '';
+      $('db-schema-label').textContent = T.schema;
+      $<HTMLSelectElement>('db-schema').innerHTML = schemas.map((s) => `<option ${s === curSchema ? 'selected' : ''}>${esc(s)}</option>`).join('');
+      if (curSchema) await openPath([curDb, curSchema]);
+    }
+  }
+  $('db-dbsel').addEventListener('change', async () => {
+    curDb = $<HTMLSelectElement>('db-dbsel').value;
+    curSchema = '';
+    await loadRoot();
+    if (tab === 'rel') loadRelations();
+  });
+  $('db-schema').addEventListener('change', async () => {
+    curSchema = $<HTMLSelectElement>('db-schema').value;
+    await openPath([curDb, curSchema]);
+    if (tab === 'rel') loadRelations();
+  });
+  $('db-tree-reload').addEventListener('click', () => { if (!active) return; treeCache.clear(); loadRoot().catch((e) => msg(errText(e), 'err')); });
+
+  function branch(ns: TreeNode[]): HTMLUListElement {
+    const ul = document.createElement('ul');
+    ul.setAttribute('role', 'group');
+    if (!ns.length) ul.innerHTML = `<li class="text-terminal-gray">${esc(T.empty)}</li>`;
+    for (const n of ns) {
+      const li = document.createElement('li');
+      li.dataset.path = pkey(n.path);
+      li.setAttribute('role', 'treeitem');
+      const acts = n.ref ? `<span class="acts"><button type="button" data-a="browse" title="${esc(T.browse)}">▦</button><button type="button" data-a="ed" title="${esc(T.toEditor)}">⌨</button></span>` : n.kind === 'column' || n.kind === 'field' ? `<span class="acts"><button type="button" data-a="name" title="${esc(T.toEditor)}">⌨</button></span>` : '';
+      li.innerHTML = `<div class="${n.pk ? 'pk' : ''}" title="${esc(n.name + (n.detail ? ' — ' + n.detail : ''))}"><span class="tw">${n.leaf ? '' : '▸'}</span><span>${ICON[n.kind] ?? '·'}</span><span class="nm">${esc(n.name)}</span><span class="dt">${esc(n.detail)}</span>${acts}</div>`;
+      (li as any)._node = n;
+      ul.appendChild(li);
+    }
+    return ul;
+  }
+  async function toggle(li: HTMLElement, open?: boolean) {
+    const n = (li as any)._node as TreeNode;
+    if (n.leaf) return;
+    const sub = li.querySelector(':scope > ul') as HTMLElement | null;
+    const tw = li.querySelector('.tw')!;
+    if (sub && open !== true) { sub.remove(); tw.textContent = '▸'; return; }
+    if (sub) return;
+    tw.textContent = '…';
+    try {
+      const ns = await nodes(n.path);
+      if (!li.querySelector(':scope > ul')) li.appendChild(branch(ns));
+      tw.textContent = '▾';
+    } catch (e) {
+      tw.textContent = '▸';
+      msg(errText(e), 'err');
+    }
+  }
+  /** opens the tree down to a path (each level already loaded or loaded now) */
+  async function openPath(path: string[]) {
+    for (let i = 1; i <= path.length; i++) {
+      const li = $('db-tree').querySelector(`li[data-path='${CSS.escape(pkey(path.slice(0, i)))}']`) as HTMLElement | null;
+      if (!li) { await nodes(path.slice(0, i)); continue; }
+      await toggle(li, true);
+    }
+  }
+  $('db-tree').addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const li = t.closest('li[data-path]') as HTMLElement | null;
+    if (!li) return;
+    const n = (li as any)._node as TreeNode;
+    const a = (t.closest('[data-a]') as HTMLElement | null)?.dataset.a;
+    if (a === 'browse') return void browse(n.ref!, 0);
+    if (a === 'ed') return void editor.insert(template(n));
+    if (a === 'name') return void editor.insert(quoteName(n.name));
+    if (n.leaf && n.ref) return void browse(n.ref, 0);
+    toggle(li);
+  });
+  $('db-tree').addEventListener('dblclick', (e) => {
+    const li = (e.target as HTMLElement).closest('li[data-path]') as HTMLElement | null;
+    const n = li && ((li as any)._node as TreeNode);
+    if (n?.ref) browse(n.ref, 0);
+    else if (n && (n.kind === 'column' || n.kind === 'field')) editor.insert(quoteName(n.name));
+  });
+
+  const ident = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  function quoteName(s: string) {
+    const e = active?.engine;
+    if (e === 'mongodb' || e === 'redis' || ident.test(s)) return s;
+    return e === 'mysql' ? '`' + s.replace(/`/g, '``') + '`' : '"' + s.replace(/"/g, '""') + '"';
+  }
+  function template(n: TreeNode): string {
+    const r = n.ref!;
+    switch (active?.engine) {
+      case 'postgres': return `SELECT * FROM ${r.schema && r.schema !== 'public' ? quoteName(r.schema) + '.' : ''}${quoteName(r.table)} LIMIT 100;\n`;
+      case 'mysql': return `SELECT * FROM ${quoteName(r.table)} LIMIT 100;\n`;
+      case 'sqlite': return `SELECT * FROM ${quoteName(r.table)} LIMIT 100;\n`;
+      case 'mongodb': return `${/^[A-Za-z_][\w]*$/.test(r.collection) ? `db.${r.collection}` : `db.getCollection(${JSON.stringify(r.collection)})`}.find({}).limit(50)\n`;
+      case 'dynamodb': return `SELECT * FROM "${r.table}"\n`;
+      case 'redis': return `TYPE ${r.key}\nTTL ${r.key}\n`;
+    }
+    return n.name;
+  }
+
+  // ── Running ──
+  function saveEditor() { if (active) ls.set(`db-ed:${active.id}`, editor.value); }
+  let saveT = 0;
+  editor.onChange = () => { clearTimeout(saveT); saveT = window.setTimeout(saveEditor, 400); };
+  editor.onRun = () => run();
+  $('db-run').textContent = T.run;
+  $('db-explain').textContent = T.explain;
+  $('db-analyze').textContent = T.analyze;
+  $('db-limit-label').textContent = T.limit;
+  $('db-run').addEventListener('click', () => run());
+  $('db-explain').addEventListener('click', () => explain(false));
+  $('db-analyze').addEventListener('click', () => explain(true));
+  const limit = () => Number($<HTMLSelectElement>('db-limit').value);
+  const dbParam = () => (active?.engine === 'sqlite' || active?.engine === 'dynamodb' ? undefined : curDb || undefined);
+
+  function histKey() { return `db-hist:${active?.id}`; }
+  function hist(): string[] { try { return JSON.parse(ls.get(histKey()) || '[]'); } catch { return []; } }
+  function pushHist(text: string) {
+    const h = [text, ...hist().filter((x) => x !== text)].slice(0, 50);
+    ls.set(histKey(), JSON.stringify(h));
+    renderHist();
+  }
+  function renderHist() {
+    const h = hist();
+    $<HTMLSelectElement>('db-hist').innerHTML = `<option value="">⏱ ${esc(T.history)} (${h.length})</option>` + h.map((q, i) => `<option value="${i}">${esc(q.replace(/\s+/g, ' ').slice(0, 90))}</option>`).join('') + (h.length ? `<option value="clear">✕ ${esc(T.clear)}</option>` : '');
+  }
+  $('db-hist').addEventListener('change', () => {
+    const s = $<HTMLSelectElement>('db-hist');
+    if (s.value === 'clear') { ls.set(histKey(), '[]'); renderHist(); return; }
+    if (s.value !== '') editor.value = hist()[Number(s.value)];
+    editor.onChange();
+    s.value = '';
+  });
+
+  /** Runs a request; a 409 asks for confirmation (the bridge lists what would change), then runs it again */
+  async function withConfirm<R>(body: Record<string, any>, send: (b: Record<string, any>) => Promise<R>): Promise<R | null> {
+    try {
+      return await send(body);
+    } catch (e) {
+      if (e instanceof BridgeError && e.status === 409) {
+        const tok = await confirmDialog(e.data as ConfirmInfo);
+        return tok ? send({ ...body, confirm: tok }) : null;
+      }
+      throw e;
+    }
+  }
+
+  async function run() {
+    if (!active) return;
+    if (active.engine === 'dynamodb' && ddbMode !== 'partiql') return void ddbRun();
+    const text = editor.runnable.trim();
+    if (!text) return;
+    pushHist(text);
+    msg(T.running);
+    $('db-run').setAttribute('disabled', '');
+    try {
+      const r = await withConfirm({ id: active.id, db: dbParam(), text, limit: limit(), write: isUnlocked() }, (b) => api<{ results: Result[] }>(bridge!, '/query', b));
+      if (!r) { msg(''); return; }
+      browsing = null;
+      showResults(r.results);
+      const errs = r.results.filter((x) => x.error);
+      msg(errs.length ? errs[0].error! : '', errs.length ? 'err' : 'dim');
+      if (r.results.some((x) => x.kind !== 'read' && !x.error)) { treeCache.clear(); }
+    } catch (e) {
+      msg(e instanceof BridgeError && e.status === 403 && e.data?.denied && /unlock|déverrouill/i.test(e.message) ? T.unlockFirst : errText(e), 'err');
+    } finally {
+      $('db-run').removeAttribute('disabled');
+    }
+  }
+
+  function showResults(rs: Result[], pick = -1) {
+    results = rs;
+    shown = pick >= 0 ? pick : Math.max(0, rs.findIndex((r) => r.error) >= 0 ? rs.findIndex((r) => r.error) : rs.length - 1);
+    // the last result with rows rather than the last status line
+    if (pick < 0) for (let i = rs.length - 1; i >= 0; i--) if ((rs[i].rows?.length || rs[i].docs?.length) && !rs.some((r) => r.error)) { shown = i; break; }
+    $('db-explain-out').hidden = true;
+    renderResult();
+  }
+  function renderResult() {
+    const rs = results;
+    $('db-rtabs').innerHTML = rs.length > 1 ? rs.map((r, i) => `<button type="button" data-r="${i}" class="db-rtab${i === shown ? ' on' : ''}${r.error ? ' err' : ''}" title="${esc(r.statement ?? '')}">#${i + 1} ${esc((r.statement ?? '').split(/\s+/)[0]?.toUpperCase() ?? '')}</button>`).join('') : '';
+    const r = rs[shown];
+    if (!r) { grid.clear(); $('db-meta').textContent = ''; return; }
+    if (r.error) {
+      grid.clear();
+      $('db-grid').innerHTML = `<p class="db-empty text-terminal-red whitespace-pre-wrap">${esc(r.error)}\n\n${esc(r.statement ?? '')}</p>`;
+      $('db-meta').textContent = '';
+    } else {
+      grid.onServerPage = browsing ? serverPage : null;
+      grid.set(r);
+      meta(r);
+    }
+    $<HTMLButtonElement>('db-csv').disabled = $<HTMLButtonElement>('db-json').disabled = !r || !!r.error;
+    $('db-addrow').hidden = !(grid.editable && isUnlocked());
+  }
+  $('db-rtabs').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest('[data-r]') as HTMLElement | null;
+    if (b) { shown = Number(b.dataset.r); renderResult(); }
+  });
+  function meta(r: Result) {
+    const parts: string[] = [];
+    if (browsing) parts.push(`▦ ${Object.values(browsing.ref).filter((v) => v !== '' && v !== undefined).join('.')}`);
+    if (r.keyType) parts.push(T.keyType(r.keyType, r.ttl ?? -1, r.total ?? 0));
+    else if ((r.rows || r.docs) && (!r.kind || r.kind === 'read' || r.columns?.length || r.docs?.length)) parts.push(T.rows(r.count ?? (r.rows ?? r.docs ?? []).length));
+    if (r.affected !== undefined && r.affected !== null && r.kind !== 'read') parts.push(T.affected(r.affected));
+    if (r.message) parts.push(r.message);
+    if (r.truncated && !browsing) parts.push(`<span class="text-terminal-yellow">${esc(T.truncated)}</span>`);
+    if (r.rcu !== undefined) parts.push(`<span class="text-terminal-yellow">${esc(T.rcu(r.rcu))}</span>`);
+    if (r.scanned !== undefined) parts.push(T.scanned(r.scanned));
+    if (r.ms !== undefined) parts.push(`${r.ms} ms`);
+    $('db-meta').innerHTML = parts.map((p) => (p.startsWith('<span') ? p : esc(p))).join(' · ') + (r.estimate ? `<br><span class="text-terminal-gray" title="${esc(r.estimate.note)}">${esc(estText(r.estimate))}</span>` : '');
+  }
+  const kib = (b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KiB` : `${(b / 1048576).toFixed(1)} MiB`);
+  const estText = (e: Result['estimate'] & {}) => T.estimate({ fullScanRcu: e.fullScanRcu, pageRcu: e.pageRcu, items: e.items, bytes: kib(e.bytes), avg: e.avgItem });
+
+  async function browse(ref: Record<string, any>, offset: number, startKey?: any) {
+    if (!active) return;
+    if (grid.pending && !window.confirm(T.pending(grid.pending) + ' — ' + T.discard + ' ?')) return;
+    if (tab !== 'query') setTab('query');
+    msg(T.running);
+    try {
+      const r = await api<Result>(bridge!, '/browse', { id: active.id, ref, limit: Math.min(limit(), 500), offset, startKey });
+      if (!browsing || JSON.stringify(browsing.ref) !== JSON.stringify(ref)) browsing = { ref, offset, keys: [] };
+      browsing.offset = r.offset ?? offset;
+      showResults([r], 0);
+      msg('');
+    } catch (e) { msg(errText(e), 'err'); }
+  }
+  function serverPage(dir: 1 | -1) {
+    if (!browsing) return;
+    const r = results[shown];
+    if (active?.engine === 'dynamodb') {
+      if (dir > 0 && r.lastKey) { browsing.keys.push(r.lastKey); browse(browsing.ref, 0, r.lastKey); }
+      else if (dir < 0) { browsing.keys.pop(); browse(browsing.ref, 0, browsing.keys[browsing.keys.length - 1]); }
+      return;
+    }
+    const n = Math.min(limit(), 500);
+    browse(browsing.ref, Math.max(0, browsing.offset + dir * n));
+  }
+
+  async function explain(analyze: boolean) {
+    if (!active) return;
+    const text = editor.runnable.trim();
+    if (!text) return;
+    msg(T.running);
+    try {
+      const r = await api<Explain>(bridge!, '/explain', { id: active.id, db: dbParam(), text, analyze });
+      const box = $('db-explain-out');
+      box.hidden = false;
+      const lines = esc(r.text).split('\n').map((l) => (/Seq Scan|COLLSCAN|SCAN \w+$|Full scan|Table scan|ALL\b/.test(l) ? `<span class="bad">${l}</span>` : /Index|IXSCAN|SEARCH|USING/.test(l) ? `<span class="hot">${l}</span>` : l)).join('\n');
+      box.innerHTML = `<pre class="db-plan whitespace-pre overflow-auto text-terminal-white">${lines}</pre>` + (r.plan ? `<details class="mt-1"><summary class="cursor-pointer text-terminal-dim">${esc(T.plan)}</summary><pre class="overflow-auto max-h-80">${jsonHtml(r.plan)}</pre></details>` : '');
+      if (r.table) { browsing = null; results = [r.table]; shown = 0; grid.set(r.table); meta(r.table); } else { grid.clear(); $('db-meta').textContent = ''; }
+      msg('');
+    } catch (e) { msg(errText(e), 'err'); }
+  }
+
+  // ── Export ──
+  $('db-csv').textContent = T.csv;
+  $('db-json').textContent = T.json;
+  const fname = (ext: string) => `${(active?.name ?? 'db').replace(/[^\w.-]+/g, '_')}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
+  $('db-csv').addEventListener('click', () => { if (grid.columns.length) download(fname('csv'), toCsv(grid.columns, grid.rows), 'text/csv;charset=utf-8'); });
+  $('db-json').addEventListener('click', () => {
+    const data = grid.docs ?? grid.rows.map((r) => Object.fromEntries(grid.columns.map((c, i) => [c.name, r[i]])));
+    download(fname('json'), JSON.stringify(data, null, 2), 'application/json');
+  });
+
+  // ── Editing ──
+  $('db-addrow').textContent = T.addRow;
+  $('db-apply').textContent = T.apply;
+  $('db-discard').textContent = T.discard;
+  $('db-addrow').addEventListener('click', () => grid.addRow());
+  $('db-discard').addEventListener('click', () => grid.clearChanges());
+  grid.onChange = () => {
+    $('db-pending').hidden = !grid.pending;
+    $('db-pending-n').textContent = T.pending(grid.pending);
+  };
+  grid.onEditDoc = (i) => {
+    const dlg = $<HTMLDialogElement>('db-dlg-doc');
+    const ta = $<HTMLTextAreaElement>('db-doc-ta');
+    $('db-doc-title').textContent = i < 0 ? T.doc.newTitle : T.doc.title;
+    $('db-doc-cancel').textContent = T.cancel;
+    $('db-doc-save').textContent = T.doc.save;
+    $('db-doc-err').hidden = true;
+    const keys = grid.result?.pk ?? [];
+    ta.value = JSON.stringify(i < 0 ? Object.fromEntries(active?.engine === 'mongodb' ? [] : keys.map((k) => [k, ''])) : grid.docEdits.get(i) ?? grid.docs![i], null, 2);
+    dlg.returnValue = '';
+    dlg.onclose = null;
+    $('db-doc-save').onclick = (ev) => {
+      try {
+        const v = JSON.parse(ta.value);
+        if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('{ … }');
+        if (i < 0) grid.inserts.push(v); else grid.docEdits.set(i, v);
+        grid.render();
+        grid.onChange();
+      } catch (err) {
+        ev.preventDefault();
+        $('db-doc-err').hidden = false;
+        $('db-doc-err').textContent = `${T.doc.bad} ${(err as Error).message}`;
+      }
+    };
+    dlg.showModal();
+  };
+  function describeChange(c: Change): string {
+    const k = c.key ? Object.entries(c.key).map(([a, b]) => `${a}=${typeof b === 'object' ? JSON.stringify(b) : b}`).join(', ') : '';
+    if (c.kind === 'delete') return `DELETE ${k}`;
+    if (c.kind === 'insert') return `INSERT ${JSON.stringify(c.values ?? c.doc)}`;
+    if (c.doc) return `UPDATE ${k} → ${JSON.stringify(c.doc).slice(0, 400)}`;
+    return `UPDATE ${k} SET ${Object.entries(c.values ?? {}).map(([a, b]) => `${a}=${b === null ? 'NULL' : JSON.stringify(b)}`).join(', ')}`;
+  }
+  $('db-apply').addEventListener('click', async () => {
+    if (!active || !browsing) return;
+    const ch = grid.changes();
+    if (!ch.length) return;
+    const destructive = ch.some((c) => c.kind === 'delete');
+    const tok = await confirmDialog({ confirm: destructive ? 'destructive' : 'write', statements: ch.map((c) => ({ kind: c.kind === 'delete' ? 'destructive' : 'write', verb: c.kind.toUpperCase(), text: describeChange(c) })) });
+    if (!tok) return;
+    let n = 0;
+    for (const c of ch) {
+      try {
+        await api(bridge!, '/edit', { id: active.id, ref: browsing.ref, op: c.kind, key: c.key, values: c.values, doc: c.doc, write: true, confirm: c.kind === 'delete' ? tok : 'write' });
+        n++;
+      } catch (e) {
+        // what was applied is in the database: reload it, then keep the error in view
+        const err = `${T.applied(n)} · ${T.failed}: ${describeChange(c)} — ${errText(e)}`;
+        grid.clearChanges(false);
+        await browse(browsing.ref, browsing.offset);
+        msg(err, 'err');
+        return;
+      }
+    }
+    msg(T.applied(n), 'ok');
+    grid.clearChanges(false);
+    await browse(browsing.ref, browsing.offset);
+    msg(T.applied(n), 'ok');
+  });
+
+  /** Confirmation of a write: the list of what changes; destructive ones need the connection's name typed */
+  function confirmDialog(c: ConfirmInfo): Promise<string | null> {
+    return new Promise((resolve) => {
+      const dlg = $<HTMLDialogElement>('db-dlg-confirm');
+      const destr = c.confirm === 'destructive';
+      $('db-cfm-title').textContent = destr ? `⚠ ${T.confirmDestr}` : T.confirmWrite;
+      $('db-cfm-title').className = `text-sm font-bold ${destr ? 'text-terminal-red' : 'text-terminal-yellow'}`;
+      $('db-cfm-list').innerHTML = c.statements.map((s) => `<li class="border-l-2 pl-2 ${s.kind === 'destructive' ? 'border-terminal-red' : s.kind === 'write' ? 'border-terminal-yellow' : 'border-terminal-green/40'}"><strong class="${s.kind === 'destructive' ? 'text-terminal-red' : s.kind === 'write' ? 'text-terminal-yellow' : 'text-terminal-dim'}">${esc(s.verb)}</strong> <code class="whitespace-pre-wrap break-all text-terminal-white">${esc(s.text)}</code></li>`).join('');
+      $('db-cfm-name-wrap').hidden = !destr;
+      $('db-cfm-name-label').textContent = T.typeName(active?.name ?? '');
+      const input = $<HTMLInputElement>('db-cfm-name');
+      input.value = '';
+      $('db-cfm-cancel').textContent = T.cancel;
+      $('db-cfm-ok').textContent = T.ok;
+      const ok = $<HTMLButtonElement>('db-cfm-ok');
+      ok.disabled = destr;
+      input.oninput = () => { ok.disabled = input.value !== active?.name; };
+      dlg.returnValue = '';
+      dlg.onclose = () => resolve(dlg.returnValue === 'ok' ? (destr ? input.value : 'write') : null);
+      dlg.showModal();
+      if (destr) input.focus(); else $('db-cfm-cancel').focus();
+    });
+  }
+
+  // ── Relations (foreign keys) ──
+  document.querySelector('#db-tabs [data-tab="query"]')!.textContent = T.query;
+  document.querySelector('#db-tabs [data-tab="rel"]')!.textContent = T.rel;
+  $('db-rel-help').textContent = T.relHelp;
+  $('db-tabs').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest('[data-tab]') as HTMLElement | null;
+    if (b) setTab(b.dataset.tab as 'query' | 'rel');
+  });
+  function setTab(t: 'query' | 'rel') {
+    tab = t;
+    $('db-qpane').hidden = t !== 'query';
+    $('db-rpane').hidden = t !== 'rel';
+    document.querySelectorAll<HTMLElement>('#db-tabs [data-tab]').forEach((b) => b.classList.toggle('bg-terminal-green/20', b.dataset.tab === t));
+    if (t === 'rel') loadRelations();
+  }
+  async function loadRelations() {
+    if (!active || !can('relations')) return;
+    $('db-rel-info').textContent = T.loading;
+    try {
+      const r = await api<Relations>(bridge!, '/relations', { id: active.id, db: dbParam(), schema: curSchema || undefined });
+      graph.set(r);
+      $('db-rel-info').textContent = r.links.length ? `${r.tables.length} tables · ${r.links.length} FK` : T.noFk(r.tables.length);
+    } catch (e) { $('db-rel-info').textContent = errText(e); }
+  }
+  graph.onOpen = (t) => {
+    const [a, b] = t.includes('.') ? t.split('.', 2) : [curSchema, t];
+    const ref = active?.engine === 'postgres' ? { db: curDb, schema: a, table: b } : active?.engine === 'mysql' ? { db: t.includes('.') ? a : curDb, table: b } : { db: 'main', table: t };
+    browse(ref, 0);
+  };
+
+  // ── DynamoDB: Query / Scan with consumed capacity ──
+  async function renderDdb() {
+    const box = $('db-ddb');
+    const tables = (await nodes([])).map((n) => n.name);
+    const D = T.ddb;
+    const sel = 'bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green text-xs';
+    box.innerHTML = `<div class="flex flex-wrap items-center gap-2">
+        <span class="text-terminal-dim">${esc(D.mode)}</span>
+        ${(['query', 'scan', 'partiql'] as const).map((m) => `<label class="flex items-center gap-1"><input type="radio" name="ddbmode" value="${m}" ${ddbMode === m ? 'checked' : ''}/> ${esc(D[m])}</label>`).join('')}
+        <label class="flex items-center gap-1 ml-3 text-terminal-dim" data-qs>${esc(D.table)} <select id="ddb-table" class="${sel}">${tables.map((t) => `<option>${esc(t)}</option>`).join('')}</select></label>
+        <label class="flex items-center gap-1 text-terminal-dim" data-qs>${esc(D.index)} <select id="ddb-index" class="${sel}"></select></label>
+      </div>
+      <div id="ddb-keys" class="flex flex-wrap items-center gap-2" data-q></div>
+      <div class="flex flex-wrap items-center gap-2" data-qs>
+        <label class="flex items-center gap-1 text-terminal-dim">${esc(D.filter)} <input id="ddb-filter" class="${sel} w-64" placeholder="${esc(D.filterPh)}" spellcheck="false"/></label>
+        <label class="flex items-center gap-1 text-terminal-dim">${esc(D.names)} <input id="ddb-names" class="${sel} w-48" placeholder='{"#s": "status"}' spellcheck="false"/></label>
+        <label class="flex items-center gap-1 text-terminal-dim">${esc(D.values)} <input id="ddb-values" class="${sel} w-48" placeholder='{":s": "paid", ":t": 100}' spellcheck="false"/></label>
+      </div>
+      <div class="flex flex-wrap items-center gap-3" data-qs>
+        <label class="flex items-center gap-1"><input type="checkbox" id="ddb-consistent"/> ${esc(D.consistent)}</label>
+        <label class="flex items-center gap-1" data-q><input type="checkbox" id="ddb-desc"/> ${esc(D.desc)}</label>
+        <button type="button" id="ddb-est" class="border border-terminal-cyan/50 text-terminal-cyan rounded px-2 py-0.5">${esc(D.estimate)}</button>
+        <button type="button" id="ddb-run" class="border border-terminal-green/60 text-terminal-green rounded px-2 py-0.5 font-bold">${esc(D.run)}</button>
+        <button type="button" id="ddb-next" class="border border-terminal-green/40 text-terminal-green rounded px-2 py-0.5" disabled>${esc(D.next)} ›</button>
+        <span id="ddb-est-out" class="text-terminal-gray"></span>
+      </div>`;
+    box.querySelectorAll<HTMLInputElement>('input[name="ddbmode"]').forEach((r) => r.addEventListener('change', () => { ddbMode = r.value as typeof ddbMode; ddbVis(); }));
+    $('ddb-table').addEventListener('change', ddbDescribe);
+    $('ddb-index').addEventListener('change', ddbKeysUi);
+    $('ddb-run').addEventListener('click', () => { ddbKeys = []; ddbRun(); });
+    $('ddb-next').addEventListener('click', () => { const r = results[shown]; if (r?.lastKey) { ddbKeys.push(r.lastKey); ddbRun(r.lastKey); } });
+    $('ddb-est').addEventListener('click', ddbEstimate);
+    ddbVis();
+    if (tables.length) await ddbDescribe();
+  }
+  function ddbVis() {
+    const box = $('db-ddb');
+    box.querySelectorAll<HTMLElement>('[data-qs]').forEach((e) => { e.hidden = ddbMode === 'partiql'; });
+    box.querySelectorAll<HTMLElement>('[data-q]').forEach((e) => { e.hidden = ddbMode !== 'query'; });
+    $('db-edwrap').hidden = ddbMode !== 'partiql';
+    $('db-run').hidden = ddbMode !== 'partiql';
+  }
+  async function ddbDescribe() {
+    const table = $<HTMLSelectElement>('ddb-table').value;
+    try {
+      ddbDesc = await api<DdbDescribe>(bridge!, '/native', { id: active!.id, op: 'describe', table });
+      $<HTMLSelectElement>('ddb-index').innerHTML = `<option value="">${esc(T.ddb.base)}</option>` + ddbDesc.indexes.map((i) => `<option value="${esc(i.name)}">${esc(i.name)} (${i.kind})</option>`).join('');
+      ddbKeysUi();
+    } catch (e) { msg(errText(e), 'err'); }
+  }
+  function ddbKeysUi() {
+    if (!ddbDesc) return;
+    const idx = $<HTMLSelectElement>('ddb-index').value;
+    const keys = idx ? ddbDesc.indexes.find((i) => i.name === idx)!.keys : ddbDesc.keys;
+    const pk = keys.find((k) => k.role === 'pk')!, sk = keys.find((k) => k.role === 'sk');
+    const sel = 'bg-transparent border border-terminal-green/30 rounded px-2 py-1 text-terminal-green text-xs';
+    $('ddb-keys').innerHTML = `<label class="flex items-center gap-1 text-terminal-yellow">🔑 ${esc(pk.name)} <span class="text-terminal-gray">(${pk.type})</span> = <input id="ddb-pk" class="${sel} w-48" spellcheck="false"/></label>`
+      + (sk ? `<label class="flex items-center gap-1 text-terminal-dim">${esc(sk.name)} <span class="text-terminal-gray">(${sk.type})</span> <select id="ddb-skop" class="${sel}">${['', '=', '<', '<=', '>', '>=', 'between', 'begins_with'].map((o) => `<option value="${o}">${o || esc(T.ddb.any)}</option>`).join('')}</select> <input id="ddb-sk1" class="${sel} w-32" spellcheck="false"/> <input id="ddb-sk2" class="${sel} w-32" spellcheck="false" hidden/></label>` : '');
+    $('ddb-skop')?.addEventListener('change', () => { $('ddb-sk2').hidden = $<HTMLSelectElement>('ddb-skop').value !== 'between'; });
+    const cons = $<HTMLInputElement>('ddb-consistent');
+    const gsi = !!idx && ddbDesc.indexes.find((i) => i.name === idx)?.kind === 'GSI';
+    cons.disabled = gsi;
+    if (gsi) cons.checked = false;
+    cons.parentElement!.title = gsi ? T.ddb.gsiNoConsistent : '';
+  }
+  function ddbRequest(op: 'query' | 'scan') {
+    const idx = $<HTMLSelectElement>('ddb-index').value;
+    const keys = idx ? ddbDesc!.indexes.find((i) => i.name === idx)!.keys : ddbDesc!.keys;
+    const typed = (v: string, t: string) => (t === 'N' ? Number(v) : v);
+    const j = (id: string) => { const v = $<HTMLInputElement>(id).value.trim(); return v ? JSON.parse(v) : {}; };
+    const names: Record<string, string> = j('ddb-names'), values: Record<string, any> = j('ddb-values');
+    const body: Record<string, any> = { id: active!.id, op, table: ddbDesc!.table, index: idx || undefined, limit: limit(), consistent: $<HTMLInputElement>('ddb-consistent').checked, filter: $<HTMLInputElement>('ddb-filter').value.trim() || undefined };
+    if (op === 'query') {
+      const pk = keys.find((k) => k.role === 'pk')!, sk = keys.find((k) => k.role === 'sk');
+      names['#pk'] = pk.name;
+      values[':pk'] = typed($<HTMLInputElement>('ddb-pk').value, pk.type);
+      let kc = '#pk = :pk';
+      const op2 = sk ? $<HTMLSelectElement>('ddb-skop').value : '';
+      if (sk && op2) {
+        names['#sk'] = sk.name;
+        values[':sk1'] = typed($<HTMLInputElement>('ddb-sk1').value, sk.type);
+        if (op2 === 'between') { values[':sk2'] = typed($<HTMLInputElement>('ddb-sk2').value, sk.type); kc += ' AND #sk BETWEEN :sk1 AND :sk2'; }
+        else if (op2 === 'begins_with') kc += ' AND begins_with(#sk, :sk1)';
+        else kc += ` AND #sk ${op2} :sk1`;
+      }
+      body.keyCondition = kc;
+      body.forward = !$<HTMLInputElement>('ddb-desc').checked;
+    }
+    if (Object.keys(names).length) body.names = names;
+    if (Object.keys(values).length) body.values = values;
+    return body;
+  }
+  async function ddbRun(startKey?: any) {
+    if (!ddbDesc || ddbMode === 'partiql') return;
+    let body: Record<string, any>;
+    try { body = ddbRequest(ddbMode); } catch (e) { msg(`${T.doc.bad} ${(e as Error).message}`, 'err'); return; }
+    if (startKey) body.startKey = startKey;
+    msg(T.running);
+    try {
+      const r = await api<Result>(bridge!, '/native', { ...body, maxPages: 1 });
+      browsing = null;
+      r.editable = false;
+      showResults([r], 0);
+      $<HTMLButtonElement>('ddb-next').disabled = !r.lastKey;
+      msg('');
+    } catch (e) { msg(errText(e), 'err'); }
+  }
+  async function ddbEstimate() {
+    if (!ddbDesc) return;
+    try {
+      const e = await api<NonNullable<Result['estimate']>>(bridge!, '/native', { id: active!.id, op: 'estimate', table: ddbDesc.table, index: $<HTMLSelectElement>('ddb-index').value || undefined, consistent: $<HTMLInputElement>('ddb-consistent').checked, limit: limit() });
+      $('ddb-est-out').textContent = estText(e);
+      $('ddb-est-out').title = e.note;
+    } catch (err) { msg(errText(err), 'err'); }
+  }
+
+  window.addEventListener('beforeunload', (e) => { saveEditor(); if (grid.pending) e.preventDefault(); });
+  setTab('query');
+  start();
+</script>

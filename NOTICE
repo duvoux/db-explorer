@@ -1,0 +1,33 @@
+db-explorer
+Copyright (c) 2025-2026 Julien Duvoux. Code under the MIT license (see LICENSE).
+
+Third-party software in the release builds
+
+The standalone bridge (db-bridge-*) and the desktop app (db-explorer-*) are built by
+.github/workflows/release.yml. They carry a Python interpreter and the database drivers below, installed
+from PyPI at build time; none of them is copied into this repository. Each keeps its own license:
+
+- Python (https://www.python.org/), the interpreter and its standard library, including sqlite3 and the
+  SQLite library: Python Software Foundation License; SQLite is in the public domain.
+- PyInstaller's bootloader (https://pyinstaller.org/), which starts the standalone bridge: GPL 2.0 or later
+  with the bootloader exception, which allows distributing programs built with it under any license.
+- psycopg and psycopg-binary (https://github.com/psycopg/psycopg), the PostgreSQL driver: GNU Lesser General
+  Public License v3.0. psycopg-binary includes libpq (PostgreSQL License), OpenSSL (Apache License 2.0) and,
+  depending on the system, MIT Kerberos (MIT), OpenLDAP (OpenLDAP Public License) and Cyrus SASL (BSD-style).
+  The bridge only imports psycopg by name. To use another or a modified psycopg, run
+  public/db/db-bridge.py with your own Python and drivers, or rebuild the standalone bridge with the
+  workflow's PyInstaller command after installing yours: everything needed is in this repository.
+- PyMySQL (https://github.com/PyMySQL/PyMySQL), the MySQL / MariaDB driver: MIT License.
+- PyMongo and its bson package (https://github.com/mongodb/mongo-python-driver), the MongoDB driver:
+  Apache License 2.0; with dnspython (https://github.com/rthalley/dnspython): ISC License.
+- redis-py (https://github.com/redis/redis-py), the Redis / Valkey driver: MIT License; on older Python
+  versions with async-timeout: Apache License 2.0.
+- boto3, botocore and s3transfer (https://github.com/boto/boto3), the DynamoDB client, with the service
+  models that ship with botocore: Apache License 2.0; with jmespath (MIT), python-dateutil (Apache 2.0 or
+  BSD 3-Clause), urllib3 (MIT) and six (MIT).
+- typing_extensions, used by psycopg: Python Software Foundation License.
+
+The desktop app is built with Tauri (https://tauri.app/, MIT or Apache License 2.0) and its Rust crates,
+which keep their own licenses (see src-tauri/Cargo.lock).
+
+npm dependencies (Astro, Tailwind CSS) keep their own licenses; they are not copied into this repository.

@@ -1,0 +1,189 @@
+---
+// /db/securite: the security model of the /db client and its local bridge, in the three site languages.
+// The bridge's SHA-256 is computed at build time from the very file the site serves.
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+
+interface Props {
+  lang: 'fr' | 'en' | 'es';
+}
+const { lang } = Astro.props;
+
+const bridge = readFileSync('public/db/db-bridge.py');
+const sha = createHash('sha256').update(bridge).digest('hex');
+const kib = Math.round(bridge.length / 1024);
+const lines = bridge.toString('utf8').split('\n').length;
+// Public repository: shown once it exists (empty = not published yet)
+const REPO = 'https://github.com/duvoux/db-explorer';
+const page = lang === 'fr' ? '/db' : `/${lang}/db`;
+
+type Row = [string, string];
+type Block = { h: string; p?: string[]; rows?: Row[]; list?: string[] };
+const C: Record<Props['lang'], { title: string; intro: string; back: string; check: string; repo: string; noRepo: string; blocks: Block[] }> = {
+  fr: {
+    title: 'Sécurité de /db',
+    intro: 'La page tourne dans votre navigateur ; le pont tourne sur votre machine et se connecte à vos bases avec les pilotes Python officiels. Voici ce que chacun peut faire, ce qu’il refuse et à quoi vous faites confiance en l’utilisant.',
+    back: '← retour au client',
+    check: 'Vérifier que le pont téléchargé est bien celui-ci :',
+    repo: 'Code source (page et pont, licence MIT) :',
+    noRepo: 'Le dépôt public du code (page et pont) est en préparation.',
+    blocks: [
+      { h: 'Qui parle à qui', p: ['Navigateur → pont sur 127.0.0.1 (HTTP, avec un jeton) → votre base, directement ou par un tunnel SSH ou SSM que le pont ouvre (psycopg pour PostgreSQL, PyMySQL pour MySQL et MariaDB, sqlite3, PyMongo, boto3 pour DynamoDB, redis-py).', 'Rien ne passe par duvoux.net : le site ne sert que des fichiers statiques (HTML, JS, CSS et le script du pont). Il ne reçoit jamais vos données, vos requêtes, vos mots de passe ni le jeton du pont.'] },
+      { h: 'Les gardes du pont', rows: [
+        ['Boucle locale seulement', 'Il écoute sur 127.0.0.1 et ne répond qu’aux en-têtes Host 127.0.0.1 ou localhost, ce qui bloque le DNS rebinding.'],
+        ['Une seule page', 'CORS limité à https://duvoux.net et aux --origin que vous ajoutez ; --no-default-origin retire duvoux.net. Toute autre origine reçoit un 403.'],
+        ['Jeton', 'Un jeton aléatoire est affiché au démarrage et vérifié à chaque requête, en temps constant. Le lien le porte dans le fragment d’URL (#…), que le navigateur n’envoie jamais à un serveur. La page le garde dans le sessionStorage de l’onglet, puis le retire de la barre d’adresse.'],
+        ['Lecture seule par défaut', 'PostgreSQL et MySQL / MariaDB en transactions READ ONLY, SQLite ouvert en lecture seule (mode=ro), et pour chaque instruction une analyse qui ne laisse passer que les lectures (SELECT, WITH, SHOW, EXPLAIN, DESCRIBE…) ; MongoDB : find, aggregate sans $out ni $merge, countDocuments, distinct ; DynamoDB : Query, Scan et PartiQL SELECT ; Redis : les commandes de lecture seulement. Une limite de temps (--timeout) et de lignes (--max-rows) s’applique à chaque requête.'],
+        ['--write', 'Rend les écritures possibles. Il faut encore déverrouiller la page (🔒 par connexion, verrouillée à chaque ouverture) et confirmer chaque écriture dans une fenêtre qui liste ce qui va changer ; une connexion marquée « lecture seule » le reste.'],
+        ['Écritures destructrices', 'DROP, TRUNCATE, ALTER … DROP, DELETE ou UPDATE sans WHERE, deleteMany({}), drop, FLUSHDB, FLUSHALL, commandes Redis d’administration (CONFIG SET, ACL, MODULE, MIGRATE, CLIENT KILL…), suppressions de lignes ou de documents : il faut retaper le nom de la connexion, que le pont vérifie.'],
+        ['Jamais', 'Les commandes Redis qui arrêtent le serveur, changent sa réplication ou bloquent la connexion (SHUTDOWN, DEBUG, MONITOR, SUBSCRIBE, SYNC, REPLICAOF / SLAVEOF, FAILOVER, BLPOP et autres commandes bloquantes, MULTI / EXEC, AUTH, SELECT) ; les fonctions qui écrivent cachées dans un SELECT (nextval, setval, pg_terminate_backend, lo_import…) sont comptées comme des écritures.'],
+        ['Éditer des lignes', 'Seulement pour une table qui a une clé primaire (ou un _id, une clé DynamoDB, une clé Redis) : chaque modification vise exactement une ligne, et le pont annule si la requête en touche zéro ou plusieurs.'],
+      ] },
+      { h: 'Mots de passe', list: [
+        'Saisis dans la page, ils vont au pont et nulle part ailleurs ; la page ne les relit jamais (elle sait seulement qu’un mot de passe est connu, et d’où il vient).',
+        'Le pont les garde dans le trousseau du système (macOS Keychain, Secret Service, Windows Credential Locker) si le paquet Python keyring est installé, sinon dans ~/.config/db-explorer/connections.json (mode 600), à côté des connexions ; décochez « mémoriser » pour ne les garder que le temps de la session du pont ; --no-store n’écrit rien sur le disque.',
+        'Le pont lit aussi vos sources habituelles : ~/.pgpass, les variables PG* et PGPASSWORD (par libpq), ~/.my.cnf et MYSQL_PWD, REDISCLI_AUTH, DATABASE_URL, MONGODB_URI, une variable d’environnement que vous nommez, et vos profils AWS pour DynamoDB. « Détecter » ne fait que lire ces fichiers et variables : aucun port n’est sondé.',
+        'Le terminal du pont n’affiche que le nom de la connexion, le verbe et le nombre de lignes ; les mots de passe et les URI sont masqués dans les messages d’erreur.',
+      ] },
+      { h: 'Tunnels', list: [
+        'SSH : le pont lance ssh -N -L sur un port local libre, avec votre configuration et votre agent SSH (BatchMode : aucune invite de mot de passe).',
+        'SSM : aws ssm start-session avec le document AWS-StartPortForwardingSessionToRemoteHost, votre profil et vos droits ; le plugin Session Manager doit être installé.',
+        'Les tunnels se ferment quand la connexion est fermée ou que le pont s’arrête.',
+      ] },
+      { h: 'À quoi vous faites confiance', list: [
+        'À l’utilisateur de base que vous donnez : le pont ne peut jamais faire plus que lui. Un utilisateur en lecture seule (GRANT SELECT, rôle read, politique IAM dynamodb:Query/Scan/DescribeTable) ajoute une seconde barrière.',
+        'À la page que vous ouvrez : une page dont le pont accepte l’origine peut utiliser le pont, dans les limites des options données. Les pages de /db sont des fichiers statiques sur S3 derrière CloudFront, sans code côté serveur. Les modifier demanderait un accès en écriture au compte AWS qui les héberge, ou une dépendance npm piégée au moment du build. Pour écarter ce risque, construisez la page vous-même et lancez le pont avec --no-default-origin --origin http://localhost:4321.',
+        'Au script du pont : un seul fichier lisible, bibliothèque standard Python plus les pilotes que vous installez. Comparez son empreinte ci-dessous.',
+      ] },
+      { h: 'Ce qui coûte', list: [
+        'DynamoDB facture la lecture : la page affiche les RCU consommées par chaque Query ou Scan, et « estimer » calcule avant de lancer le coût d’un Scan complet à partir de la taille de la table (DescribeTable, gratuit). Parcourir une table lit une page à la fois. Avec DynamoDB Local, rien n’est facturé.',
+      ] },
+      { h: 'Ce que voit duvoux.net', list: [
+        'Les journaux d’accès habituels de CloudFront : adresse IP, navigateur et chemins chargés (jamais le #fragment). Ils alimentent une page privée de statistiques.',
+        'Aucun script d’analytique, aucun cookie ni traceur sur /db. La Content-Security-Policy de /db n’autorise les connexions qu’au site lui-même et à la boucle locale.',
+      ] },
+      { h: 'Signaler un problème', p: ['Écrivez à contact@duvoux.net.'] },
+    ],
+  },
+  en: {
+    title: '/db security',
+    intro: 'The page runs in your browser; the bridge runs on your machine and connects to your databases with the official Python drivers. Here is what each can do, what it refuses and what you trust when using it.',
+    back: '← back to the client',
+    check: 'Check that the bridge you downloaded is this one:',
+    repo: 'Source code (page and bridge, MIT licence):',
+    noRepo: 'The public repository of the code (page and bridge) is being prepared.',
+    blocks: [
+      { h: 'Who talks to whom', p: ['Browser → bridge on 127.0.0.1 (HTTP, with a token) → your database, directly or through an SSH or SSM tunnel the bridge opens (psycopg for PostgreSQL, PyMySQL for MySQL and MariaDB, sqlite3, PyMongo, boto3 for DynamoDB, redis-py).', 'Nothing goes through duvoux.net: the site only serves static files (HTML, JS, CSS and the bridge script). It never gets your data, your queries, your passwords or the bridge token.'] },
+      { h: 'The bridge’s guards', rows: [
+        ['Loopback only', 'It listens on 127.0.0.1 and only answers Host headers 127.0.0.1 or localhost, which blocks DNS rebinding.'],
+        ['One page only', 'CORS limited to https://duvoux.net and the --origin values you add; --no-default-origin removes duvoux.net. Any other origin gets a 403.'],
+        ['Token', 'A random token is printed at start-up and checked on every request, in constant time. The link carries it in the URL fragment (#…), which the browser never sends to a server. The page keeps it in the tab’s sessionStorage, then removes it from the address bar.'],
+        ['Read-only by default', 'PostgreSQL and MySQL / MariaDB in READ ONLY transactions, SQLite opened read-only (mode=ro), and for each statement a check that only lets reads through (SELECT, WITH, SHOW, EXPLAIN, DESCRIBE…); MongoDB: find, aggregate without $out or $merge, countDocuments, distinct; DynamoDB: Query, Scan and PartiQL SELECT; Redis: read commands only. A time limit (--timeout) and a row limit (--max-rows) apply to every query.'],
+        ['--write', 'Makes writes possible. The page must still be unlocked (🔒 per connection, locked each time it opens) and each write confirmed in a dialog listing what will change; a connection marked “read-only” stays so.'],
+        ['Destructive writes', 'DROP, TRUNCATE, ALTER … DROP, DELETE or UPDATE without WHERE, deleteMany({}), drop, FLUSHDB, FLUSHALL, Redis admin commands (CONFIG SET, ACL, MODULE, MIGRATE, CLIENT KILL…), deleting rows or documents: you must type the connection’s name again, which the bridge checks.'],
+        ['Never', 'Redis commands that stop the server, change its replication or block the connection (SHUTDOWN, DEBUG, MONITOR, SUBSCRIBE, SYNC, REPLICAOF / SLAVEOF, FAILOVER, BLPOP and other blocking commands, MULTI / EXEC, AUTH, SELECT); writing functions hidden in a SELECT (nextval, setval, pg_terminate_backend, lo_import…) count as writes.'],
+        ['Row editing', 'Only for a table with a primary key (or an _id, a DynamoDB key, a Redis key): each change targets exactly one row, and the bridge rolls back if the statement touches zero or several.'],
+      ] },
+      { h: 'Passwords', list: [
+        'Typed in the page, they go to the bridge and nowhere else; the page never reads them back (it only knows that a password is known, and where it comes from).',
+        'The bridge keeps them in the system keychain (macOS Keychain, Secret Service, Windows Credential Locker) if the Python keyring package is installed, otherwise in ~/.config/db-explorer/connections.json (mode 600), next to the connections; untick “remember” to keep them only for the bridge’s session; --no-store writes nothing to disk.',
+        'The bridge also reads your usual sources: ~/.pgpass, the PG* variables and PGPASSWORD (through libpq), ~/.my.cnf and MYSQL_PWD, REDISCLI_AUTH, DATABASE_URL, MONGODB_URI, an environment variable you name, and your AWS profiles for DynamoDB. “Detect” only reads these files and variables: no port is probed.',
+        'The bridge’s terminal only prints the connection name, the verb and the row count; passwords and URIs are masked in error messages.',
+      ] },
+      { h: 'Tunnels', list: [
+        'SSH: the bridge runs ssh -N -L on a free local port, with your SSH configuration and agent (BatchMode: no password prompt).',
+        'SSM: aws ssm start-session with the AWS-StartPortForwardingSessionToRemoteHost document, your profile and your permissions; the Session Manager plugin must be installed.',
+        'Tunnels close when the connection is closed or the bridge stops.',
+      ] },
+      { h: 'What you trust', list: [
+        'The database user you give: the bridge can never do more than it. A read-only user (GRANT SELECT, read role, an IAM policy with dynamodb:Query/Scan/DescribeTable) adds a second barrier.',
+        'The page you open: a page whose origin the bridge accepts can use the bridge, within the options given. The /db pages are static files on S3 behind CloudFront, with no server-side code. Changing them would take write access to the AWS account hosting them, or a booby-trapped npm dependency at build time. To rule this out, build the page yourself and run the bridge with --no-default-origin --origin http://localhost:4321.',
+        'The bridge script: a single readable file, the Python standard library plus the drivers you install. Compare its fingerprint below.',
+      ] },
+      { h: 'What costs money', list: [
+        'DynamoDB bills reads: the page shows the RCUs consumed by each Query or Scan, and “estimate” computes, before running, the cost of a full Scan from the table size (DescribeTable, free). Browsing a table reads one page at a time. With DynamoDB Local, nothing is billed.',
+      ] },
+      { h: 'What duvoux.net sees', list: [
+        'The usual CloudFront access logs: IP address, browser and paths loaded (never the #fragment). They feed a private statistics page.',
+        'No analytics script, cookie or tracker on /db. The /db Content-Security-Policy only allows connections to the site itself and to the loopback.',
+      ] },
+      { h: 'Report a problem', p: ['Write to contact@duvoux.net.'] },
+    ],
+  },
+  es: {
+    title: 'Seguridad de /db',
+    intro: 'La página se ejecuta en su navegador; el puente se ejecuta en su máquina y se conecta a sus bases con los drivers oficiales de Python. Esto es lo que cada uno puede hacer, lo que rechaza y en qué confía al usarlo.',
+    back: '← volver al cliente',
+    check: 'Compruebe que el puente descargado es este:',
+    repo: 'Código fuente (página y puente, licencia MIT):',
+    noRepo: 'El repositorio público del código (página y puente) está en preparación.',
+    blocks: [
+      { h: 'Quién habla con quién', p: ['Navegador → puente en 127.0.0.1 (HTTP, con un token) → su base, directamente o por un túnel SSH o SSM que abre el puente (psycopg para PostgreSQL, PyMySQL para MySQL y MariaDB, sqlite3, PyMongo, boto3 para DynamoDB, redis-py).', 'Nada pasa por duvoux.net: el sitio solo sirve archivos estáticos (HTML, JS, CSS y el script del puente). Nunca recibe sus datos, sus consultas, sus contraseñas ni el token del puente.'] },
+      { h: 'Las protecciones del puente', rows: [
+        ['Solo bucle local', 'Escucha en 127.0.0.1 y solo responde a las cabeceras Host 127.0.0.1 o localhost, lo que bloquea el DNS rebinding.'],
+        ['Una sola página', 'CORS limitado a https://duvoux.net y a los --origin que añada; --no-default-origin quita duvoux.net. Cualquier otro origen recibe un 403.'],
+        ['Token', 'Un token aleatorio se muestra al arrancar y se comprueba en cada petición, en tiempo constante. El enlace lo lleva en el fragmento de la URL (#…), que el navegador nunca envía a un servidor. La página lo guarda en el sessionStorage de la pestaña y luego lo quita de la barra de direcciones.'],
+        ['Solo lectura por defecto', 'PostgreSQL y MySQL / MariaDB en transacciones READ ONLY, SQLite abierto en solo lectura (mode=ro), y para cada instrucción un análisis que solo deja pasar lecturas (SELECT, WITH, SHOW, EXPLAIN, DESCRIBE…); MongoDB: find, aggregate sin $out ni $merge, countDocuments, distinct; DynamoDB: Query, Scan y PartiQL SELECT; Redis: solo los comandos de lectura. Un límite de tiempo (--timeout) y de filas (--max-rows) se aplica a cada consulta.'],
+        ['--write', 'Hace posibles las escrituras. Además hay que desbloquear la página (🔒 por conexión, bloqueada cada vez que se abre) y confirmar cada escritura en una ventana que lista lo que va a cambiar; una conexión marcada «solo lectura» lo sigue siendo.'],
+        ['Escrituras destructivas', 'DROP, TRUNCATE, ALTER … DROP, DELETE o UPDATE sin WHERE, deleteMany({}), drop, FLUSHDB, FLUSHALL, comandos Redis de administración (CONFIG SET, ACL, MODULE, MIGRATE, CLIENT KILL…), borrado de filas o documentos: hay que escribir de nuevo el nombre de la conexión, que el puente comprueba.'],
+        ['Nunca', 'Los comandos Redis que detienen el servidor, cambian su replicación o bloquean la conexión (SHUTDOWN, DEBUG, MONITOR, SUBSCRIBE, SYNC, REPLICAOF / SLAVEOF, FAILOVER, BLPOP y otros comandos bloqueantes, MULTI / EXEC, AUTH, SELECT); las funciones que escriben ocultas en un SELECT (nextval, setval, pg_terminate_backend, lo_import…) cuentan como escrituras.'],
+        ['Editar filas', 'Solo para una tabla con clave primaria (o un _id, una clave DynamoDB, una clave Redis): cada cambio apunta exactamente a una fila, y el puente deshace si la instrucción toca cero o varias.'],
+      ] },
+      { h: 'Contraseñas', list: [
+        'Escritas en la página, van al puente y a ningún otro sitio; la página nunca las vuelve a leer (solo sabe que se conoce una contraseña y de dónde viene).',
+        'El puente las guarda en el llavero del sistema (macOS Keychain, Secret Service, Windows Credential Locker) si el paquete Python keyring está instalado, si no en ~/.config/db-explorer/connections.json (modo 600), junto a las conexiones; desmarque «recordar» para guardarlas solo durante la sesión del puente; --no-store no escribe nada en disco.',
+        'El puente también lee sus fuentes habituales: ~/.pgpass, las variables PG* y PGPASSWORD (vía libpq), ~/.my.cnf y MYSQL_PWD, REDISCLI_AUTH, DATABASE_URL, MONGODB_URI, una variable de entorno que usted nombre, y sus perfiles AWS para DynamoDB. «Detectar» solo lee estos archivos y variables: no se sondea ningún puerto.',
+        'El terminal del puente solo muestra el nombre de la conexión, el verbo y el número de filas; las contraseñas y las URI se ocultan en los mensajes de error.',
+      ] },
+      { h: 'Túneles', list: [
+        'SSH: el puente lanza ssh -N -L en un puerto local libre, con su configuración y su agente SSH (BatchMode: sin pedir contraseña).',
+        'SSM: aws ssm start-session con el documento AWS-StartPortForwardingSessionToRemoteHost, su perfil y sus permisos; el plugin de Session Manager debe estar instalado.',
+        'Los túneles se cierran cuando se cierra la conexión o se detiene el puente.',
+      ] },
+      { h: 'En qué confía', list: [
+        'En el usuario de base de datos que indique: el puente nunca puede hacer más que él. Un usuario de solo lectura (GRANT SELECT, rol read, una política IAM con dynamodb:Query/Scan/DescribeTable) añade una segunda barrera.',
+        'En la página que abre: una página cuyo origen acepta el puente puede usarlo, dentro de las opciones dadas. Las páginas de /db son archivos estáticos en S3 detrás de CloudFront, sin código del lado del servidor. Modificarlas exigiría acceso de escritura a la cuenta de AWS que las aloja, o una dependencia npm maliciosa en el momento del build. Para descartarlo, construya la página usted mismo y lance el puente con --no-default-origin --origin http://localhost:4321.',
+        'En el script del puente: un solo archivo legible, la biblioteca estándar de Python más los drivers que instale. Compare su huella más abajo.',
+      ] },
+      { h: 'Lo que cuesta', list: [
+        'DynamoDB factura las lecturas: la página muestra las RCU consumidas por cada Query o Scan, y «estimar» calcula, antes de lanzarlo, el coste de un Scan completo a partir del tamaño de la tabla (DescribeTable, gratuito). Recorrer una tabla lee una página a la vez. Con DynamoDB Local no se factura nada.',
+      ] },
+      { h: 'Lo que ve duvoux.net', list: [
+        'Los registros de acceso habituales de CloudFront: dirección IP, navegador y rutas cargadas (nunca el #fragmento). Alimentan una página privada de estadísticas.',
+        'Ningún script de analítica, cookie ni rastreador en /db. La Content-Security-Policy de /db solo permite conexiones al propio sitio y al bucle local.',
+      ] },
+      { h: 'Informar de un problema', p: ['Escriba a contact@duvoux.net.'] },
+    ],
+  },
+};
+const T = C[lang];
+const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text-terminal-cyan break-all';
+---
+
+<article class="font-mono text-sm text-terminal-white space-y-6">
+  <h1 class="text-2xl text-terminal-green font-bold">🔒 {T.title}</h1>
+  <p>{T.intro}</p>
+  <p class="text-xs"><a href={page} class="text-terminal-green underline">{T.back}</a></p>
+
+  <section class="border border-terminal-green/30 rounded p-4 space-y-2">
+    <p class="text-terminal-dim">db-bridge.py · {kib} KiB · {lines} {({ fr: 'lignes', en: 'lines', es: 'líneas' })[lang]} · SHA-256</p>
+    <p><code class={code}>{sha}</code></p>
+    <p class="text-terminal-dim">{T.check}</p>
+    <p><code class={code}>curl -s https://duvoux.net/db/db-bridge.py | shasum -a 256</code></p>
+    {REPO ? <p class="text-terminal-dim">{T.repo} <a href={REPO} class="text-terminal-cyan underline">{REPO.replace('https://', '')}</a></p>
+          : <p class="text-terminal-dim">{T.noRepo}</p>}
+  </section>
+
+  {T.blocks.map((b) => (
+    <section>
+      <h2 class="text-lg text-terminal-green font-bold mb-2">{b.h}</h2>
+      {b.p?.map((t) => <p class="mb-2">{t}</p>)}
+      {b.rows && (
+        <dl class="grid gap-x-4 gap-y-2 sm:grid-cols-[12rem_1fr]">
+          {b.rows.map(([k, v]) => (<><dt class="text-terminal-cyan">{k}</dt><dd>{v}</dd></>))}
+        </dl>
+      )}
+      {b.list && <ul class="list-disc ml-5 space-y-1">{b.list.map((t) => <li>{t}</li>)}</ul>}
+    </section>
+  ))}
+</article>

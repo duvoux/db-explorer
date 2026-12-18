@@ -1,0 +1,17 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import DbSecurity from '../../components/DbSecurity.astro';
+---
+
+<Layout lang="fr" title="Sécurité de /db" description="Modèle de sécurité du client /db et de son pont local : ce que le pont autorise et refuse, où vont les mots de passe, ce que voit duvoux.net, empreinte du pont.">
+  <main class="p-4 max-w-3xl mx-auto">
+    <div class="flex justify-between items-center mb-6">
+      <a href="/" class="text-terminal-green hover:text-terminal-blue text-sm">← index</a>
+      <div class="flex gap-2">
+          <a href="/en/db/securite" class="text-xs border border-terminal-yellow/50 text-terminal-yellow hover:bg-terminal-yellow/10 px-3 py-1 rounded">English</a>
+          <a href="/es/db/securite" class="text-xs border border-terminal-yellow/50 text-terminal-yellow hover:bg-terminal-yellow/10 px-3 py-1 rounded">Español</a>
+      </div>
+    </div>
+    <DbSecurity lang="fr" />
+  </main>
+</Layout>

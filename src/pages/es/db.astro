@@ -1,0 +1,19 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import DbExplorer from '../../components/DbExplorer.astro';
+---
+
+<Layout lang="es" title="Cliente de bases de datos" description="Cliente de bases de datos en el navegador: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB y Redis, mediante un pequeño puente local. Árbol del esquema, editor, resultados paginados, EXPLAIN, edición protegida, relaciones.">
+  <main data-explorer class="p-4 w-full">
+    <div class="flex justify-between items-center mb-6">
+      <a href="/" class="text-terminal-green hover:text-terminal-blue text-sm">← index</a>
+      <div class="flex gap-2">
+          <a href="/db" class="text-xs border border-terminal-yellow/50 text-terminal-yellow hover:bg-terminal-yellow/10 px-3 py-1 rounded">Français</a>
+          <a href="/en/db" class="text-xs border border-terminal-yellow/50 text-terminal-yellow hover:bg-terminal-yellow/10 px-3 py-1 rounded">English</a>
+      </div>
+    </div>
+    <h1 class="text-3xl text-terminal-green font-bold mb-2">🗄️ Bases de datos</h1>
+    <p class="text-terminal-dim text-sm mb-6">Sus bases, abiertas desde esta página: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB y Redis. Un gestor de conexiones (contraseñas escritas una vez y guardadas por el puente, o leídas de ~/.pgpass, ~/.my.cnf y sus variables de entorno; túnel SSH o SSM si hace falta); el árbol del esquema (bases, esquemas, tablas, vistas, columnas, índices, claves foráneas, colecciones con los tipos de sus campos, claves Redis agrupadas por prefijo); un editor con resaltado y completado de tablas y columnas; resultados paginados, ordenables, en tabla o en documentos, exportables a CSV o JSON; EXPLAIN y EXPLAIN ANALYZE con el plan; las consultas nativas de MongoDB (find, aggregate) y DynamoDB (Query, Scan con las RCU consumidas y la estimación antes de lanzarlo, PartiQL); el grafo de claves foráneas. Solo lectura por defecto; con --write, la edición de filas y documentos tras desbloquear, cada escritura confirmada. Mediante un pequeño puente local: sus datos y sus contraseñas nunca pasan por este sitio.</p>
+    <DbExplorer lang="es" />
+  </main>
+</Layout>
