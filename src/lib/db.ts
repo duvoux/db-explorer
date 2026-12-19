@@ -15,6 +15,8 @@ export interface EngineInfo {
 export interface BridgeInfo {
   version: string; write: boolean; maxRows: number; timeout: number; store: string; keychain: boolean; ssh: boolean; ssm: boolean;
   engines: EngineInfo[]; open: string[];
+  /** the in-browser demo (dbDemo.ts), read-only */
+  demo?: boolean;
 }
 export interface Tunnel { type: '' | 'ssh' | 'ssm'; host?: string; port?: number | ''; user?: string; key?: string; target?: string; profile?: string; region?: string }
 export interface Conn {
@@ -38,10 +40,16 @@ export interface Result {
   // browse
   pk?: string[]; editable?: boolean; offset?: number; keyType?: string; ttl?: number; total?: number; key?: string;
   explain?: any;
+  /** browse: the table's outgoing foreign keys (their values open the referenced row), and whether the bridge can list the rows pointing to a row */
+  fks?: Fk[]; refs?: boolean; where?: Record<string, any>;
 }
+/** A foreign key from the browsed table: cols here → refCols in `ref` (a /browse ref) */
+export interface Fk { name: string; cols: string[]; label: string; ref: Record<string, any>; refCols: string[] }
+/** Rows pointing to a row: `count` rows of `ref` (label) whose `cols` equal this row's `refCols` */
+export interface RefGroup { name: string; label: string; ref: Record<string, any>; cols: string[]; refCols: string[]; count: number | null; error?: string }
 export interface Estimate { items: number; bytes: number; avgItem: number; fullScanRcu: number; pageRcu: number; note: string }
 export interface Explain { text: string; plan?: any; table?: Result | null }
-export interface Relations { tables: string[]; links: { from: string; to: string; name: string; cols: string; refCols: string }[] }
+export interface Relations { tables: string[]; links: { from: string; to: string; name: string; cols: string; refCols: string }[]; rows?: Record<string, number> }
 export interface DdbKey { name: string; role: 'pk' | 'sk'; type: 'S' | 'N' | 'B' }
 export interface DdbDescribe { table: string; keys: DdbKey[]; items: number; bytes: number; indexes: { name: string; kind: 'GSI' | 'LSI'; keys: DdbKey[] }[] }
 export interface ConfirmInfo { confirm: 'write' | 'destructive'; statements: { kind: string; verb: string; text: string }[] }
@@ -49,8 +57,16 @@ export interface ConfirmInfo { confirm: 'write' | 'destructive'; statements: { k
 const KEY = 'db-bridge';
 
 /** Bridge from the link the bridge prints (#bridge=…&token=…), then sessionStorage; token dropped from the URL */
+/** The demo: an in-browser SQLite (sql.js, asm.js build: no WebAssembly, no eval) answering the bridge's API */
+export const DEMO = 'demo:';
+
 export function loadBridge(): Bridge | null {
   const h = new URLSearchParams(location.hash.slice(1));
+  if (h.has('demo')) {
+    const b = { base: DEMO, token: '' };
+    sessionStorage.setItem(KEY, JSON.stringify(b));
+    return b;
+  }
   if (h.get('bridge') && h.get('token')) {
     const b = { base: `http://${h.get('bridge')}`, token: h.get('token')! };
     sessionStorage.setItem(KEY, JSON.stringify(b));
@@ -67,6 +83,15 @@ export function saveBridge(b: Bridge | null) {
 
 /** GET (no body) or POST (JSON body) to the bridge; a refusal throws a BridgeError carrying the answer */
 export async function api<T = any>(b: Bridge, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  if (b.base === DEMO) {
+    const { demoApi } = await import('./dbDemo');
+    try {
+      return (await demoApi(path, body as any)) as T;
+    } catch (e) {
+      if (e instanceof BridgeError) throw e;
+      throw new BridgeError(400, String((e as Error)?.message ?? e));
+    }
+  }
   let r: Response;
   try {
     r = await fetch(b.base + path, {

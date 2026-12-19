@@ -29,10 +29,16 @@ export interface DbText {
   keyType: (t: string, ttl: number, n: number) => string;
   grid: GridText;
   copied: string; copy: string; plan: string;
+  demoBadge: string; demoMode: string; demoRo: string; quitDemo: string;
+  back: string; follow: string; refsBtn: string; refsTitle: string; refsNone: string; refsCost: string; filtered: string;
+  g2d: string; g3d: string; gSphere: string; g3dHelp: string; openTable: string;
 }
 
 export const TEXT: Record<Lang, DbText> = {
   fr: {
+    demoBadge: 'démo', demoMode: 'base d’exemple dans votre navigateur (SQLite), lecture seule', demoRo: 'La démo est en lecture seule : seules les lectures (SELECT, WITH, EXPLAIN…) sont acceptées.', quitDemo: 'Quitter la démo',
+    back: '← retour', follow: 'ouvrir la ligne référencée', refsBtn: 'lignes qui pointent vers celle-ci', refsTitle: 'Référencée par', refsNone: 'aucune ligne ne pointe vers celle-ci', refsCost: 'DynamoDB : seuls les index secondaires (GSI) sont interrogés, jamais de Scan', filtered: 'filtre',
+    g2d: 'graphe 2D', g3d: '3D', gSphere: 'sphère', g3dHelp: 'une plateforme par table, sa capsule d’autant plus haute que la table a de lignes, un flux par clé étrangère ; cliquez une table pour l’ouvrir', openTable: 'ouvrir la table →',
     unreachable: 'Pont injoignable sur {a} : est-il lancé ? (et l’accès au réseau local est-il autorisé dans le navigateur ?)',
     badToken: 'Jeton refusé par le pont : relancez-le et ouvrez le nouveau lien.', ro: 'lecture seule', rw: 'écriture possible (--write)',
     store: 'connexions :', keychain: 'mots de passe dans le trousseau du système',
@@ -68,6 +74,9 @@ export const TEXT: Record<Lang, DbText> = {
     copied: 'copié', copy: 'copier', plan: 'plan (JSON)',
   },
   en: {
+    demoBadge: 'demo', demoMode: 'sample database in your browser (SQLite), read-only', demoRo: 'The demo is read-only: only reads (SELECT, WITH, EXPLAIN…) are accepted.', quitDemo: 'Leave the demo',
+    back: '← back', follow: 'open the referenced row', refsBtn: 'rows pointing to this one', refsTitle: 'Referenced by', refsNone: 'no row points to this one', refsCost: 'DynamoDB: only secondary indexes (GSI) are queried, never a Scan', filtered: 'filter',
+    g2d: '2D graph', g3d: '3D', gSphere: 'sphere', g3dHelp: 'one platform per table, its capsule taller as the table has more rows, one flow per foreign key; click a table to open it', openTable: 'open the table →',
     unreachable: 'Bridge unreachable on {a}: is it running? (and is local network access allowed in the browser?)',
     badToken: 'Token refused by the bridge: restart it and open the new link.', ro: 'read-only', rw: 'writes possible (--write)',
     store: 'connections:', keychain: 'passwords in the system keychain',
@@ -103,6 +112,9 @@ export const TEXT: Record<Lang, DbText> = {
     copied: 'copied', copy: 'copy', plan: 'plan (JSON)',
   },
   es: {
+    demoBadge: 'demo', demoMode: 'base de ejemplo en su navegador (SQLite), solo lectura', demoRo: 'La demo es de solo lectura: solo se aceptan lecturas (SELECT, WITH, EXPLAIN…).', quitDemo: 'Salir de la demo',
+    back: '← volver', follow: 'abrir la fila referenciada', refsBtn: 'filas que apuntan a esta', refsTitle: 'Referenciada por', refsNone: 'ninguna fila apunta a esta', refsCost: 'DynamoDB: solo se consultan los índices secundarios (GSI), nunca un Scan', filtered: 'filtro',
+    g2d: 'grafo 2D', g3d: '3D', gSphere: 'esfera', g3dHelp: 'una plataforma por tabla, su cápsula más alta cuantas más filas tiene la tabla, un flujo por clave foránea; haga clic en una tabla para abrirla', openTable: 'abrir la tabla →',
     unreachable: 'Puente inaccesible en {a}: ¿está en marcha? (¿y está permitido el acceso a la red local en el navegador?)',
     badToken: 'Token rechazado por el puente: reinícielo y abra el nuevo enlace.', ro: 'solo lectura', rw: 'escritura posible (--write)',
     store: 'conexiones:', keychain: 'contraseñas en el llavero del sistema',

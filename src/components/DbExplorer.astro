@@ -23,6 +23,7 @@ const S = {
     secMore: 'Modèle de sécurité et empreinte du pont →',
     browser: 'Chrome demande l’autorisation d’accéder aux appareils du réseau local : acceptez-la. Safari bloque ces connexions.',
     disconnect: 'Déconnecter',
+    demo: '▶ Essayer la démo, sans pont', demoNote: 'une base d’exemple (boutique : clients, commandes, produits…) tourne dans votre navigateur, en lecture seule ; rien à installer.',
   },
   en: {
     connectTitle: 'Connect to the local bridge',
@@ -34,6 +35,7 @@ const S = {
     secMore: 'Security model and bridge fingerprint →',
     browser: 'Chrome asks for permission to access devices on your local network: allow it. Safari blocks these connections.',
     disconnect: 'Disconnect',
+    demo: '▶ Try the demo, no bridge', demoNote: 'a sample database (a shop: customers, orders, products…) runs in your browser, read-only; nothing to install.',
   },
   es: {
     connectTitle: 'Conexión al puente local',
@@ -45,6 +47,7 @@ const S = {
     secMore: 'Modelo de seguridad y huella del puente →',
     browser: 'Chrome pide permiso para acceder a los dispositivos de la red local: acéptelo. Safari bloquea estas conexiones.',
     disconnect: 'Desconectar',
+    demo: '▶ Probar la demo, sin puente', demoNote: 'una base de ejemplo (una tienda: clientes, pedidos, productos…) se ejecuta en su navegador, en solo lectura; nada que instalar.',
   },
 }[lang];
 
@@ -68,6 +71,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
       <label class="flex flex-col gap-1 text-terminal-dim grow">{S.token}<input id="db-token" class={field} type="password" autocomplete="off" spellcheck="false" /></label>
       <button class={btn} type="submit">{S.connect}</button>
     </form>
+    <p class="mt-4 flex flex-wrap items-center gap-3"><button id="db-demo" class={`${btn} border-terminal-yellow/60 text-terminal-yellow`} type="button">{S.demo}</button><span class="text-terminal-dim text-xs">{S.demoNote}</span></p>
     <p class="text-terminal-dim text-xs mt-4">🔒 {S.security} <a href={lang === 'fr' ? '/db/securite' : `/${lang}/db/securite`} class="text-terminal-cyan underline">{S.secMore}</a></p>
     <p class="text-terminal-dim text-xs mt-1">{S.browser}</p>
   </section>
@@ -139,14 +143,20 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
               <button id="db-apply" class={`${sbtn} border-terminal-yellow/60 text-terminal-yellow`} type="button"></button>
               <button id="db-discard" class={sbtn} type="button"></button>
             </div>
+            <div id="db-crumbs" class="flex flex-wrap items-center gap-1 px-2 py-1 border-b border-terminal-green/20 text-xs" hidden></div>
+            <div id="db-refs" class="px-2 py-1 border-b border-terminal-cyan/30 text-xs" hidden></div>
             <div id="db-explain-out" class="p-2 text-xs" hidden></div>
             <div id="db-grid" class="db-grid text-xs overflow-auto" style="max-height: 52vh"></div>
           </div>
         </div>
 
         <div id="db-rpane" hidden>
-          <p id="db-rel-help" class="text-terminal-dim text-xs mb-1"></p>
+          <div class="flex flex-wrap items-center gap-2 mb-1 text-xs">
+            <span id="db-gmode" class="db-seg flex gap-1"><button type="button" data-g="2d" class={sbtn}></button><button type="button" data-g="3d" class={sbtn}></button><button type="button" data-g="sphere" class={sbtn}></button></span>
+            <p id="db-rel-help" class="text-terminal-dim"></p>
+          </div>
           <div id="db-graph" class="relative border border-terminal-green/30 rounded bg-black/30" style="height: 62vh"></div>
+          <div id="db-3d" hidden></div>
           <p id="db-rel-info" class="text-terminal-dim text-xs mt-1"></p>
         </div>
       </div>
@@ -218,6 +228,15 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
   #db .db-docs pre { white-space: pre-wrap; word-break: break-word; color: var(--t-white); max-height: 20rem; overflow: auto; }
   #db .db-doc-acts { position: absolute; right: .4rem; top: .3rem; display: flex; gap: .3rem; } #db .db-doc-acts button { color: var(--t-cyan); }
   #db .db-empty { padding: .75rem; color: var(--t-gray); }
+  #db .db-fk { color: var(--t-cyan); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+  #db .db-fk:hover { color: var(--t-green); }
+  #db .db-fk-go { color: var(--t-cyan); padding: 0 .15rem; }
+  #db .db-table .db-nav { width: 1%; } #db .db-table .db-nav button { color: var(--t-cyan); padding: 0 .2rem; }
+  #db .db-doc-nav { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: .2rem; }
+  #db .db-crumb { color: var(--t-green); } #db .db-crumb.on { font-weight: bold; color: var(--t-cyan); }
+  #db .db-crumb-back { color: var(--t-yellow); border: 1px solid color-mix(in srgb, var(--t-yellow) 40%, transparent); border-radius: 3px; padding: 0 .4rem; margin-right: .3rem; }
+  #db .db-ref { border: 1px solid color-mix(in srgb, var(--t-cyan) 40%, transparent); border-radius: 3px; padding: 0 .4rem; color: var(--t-cyan); }
+  #db .db-ref .n { color: var(--t-yellow); } #db .db-ref.zero { opacity: .45; } #db .db-ref.err { color: var(--t-red); border-color: color-mix(in srgb, var(--t-red) 40%, transparent); }
   #db .db-rtab { border: 1px solid color-mix(in srgb, var(--t-green) 30%, transparent); border-radius: 3px; padding: 0 .4rem; color: var(--t-green); }
   #db .db-rtab.on { background: color-mix(in srgb, var(--t-green) 20%, transparent); } #db .db-rtab.err { color: var(--t-red); border-color: color-mix(in srgb, var(--t-red) 50%, transparent); }
   #db .db-graph { width: 100%; height: 100%; color: var(--t-gray); cursor: grab; touch-action: none; }
@@ -242,10 +261,11 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
 </style>
 
 <script>
-  import { api, loadBridge, saveBridge, BridgeError, escapeHtml as esc, toCsv, download, type Bridge, type BridgeInfo, type Conn, type EngineInfo, type TreeNode, type Result, type Suggestion, type ConfirmInfo, type Explain, type Relations, type DdbDescribe, type Tunnel } from '../lib/db';
+  import { api, loadBridge, saveBridge, BridgeError, DEMO, escapeHtml as esc, toCsv, download, type Bridge, type BridgeInfo, type Conn, type EngineInfo, type TreeNode, type Result, type Suggestion, type ConfirmInfo, type Explain, type Relations, type RefGroup, type DdbDescribe, type Tunnel } from '../lib/db';
   import { Editor } from '../lib/dbEditor';
   import { Grid, jsonHtml, type Change } from '../lib/dbGrid';
   import { FkGraph } from '../lib/dbGraph';
+  import { DbSchema3D } from '../lib/dbView3d';
   import { TEXT, type Lang } from '../lib/dbText';
 
   const root = document.getElementById('db')!;
@@ -257,6 +277,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
   const ICON: Record<string, string> = { database: '🗄', schema: '▤', table: '▦', view: '◫', column: '·', index: '⚡', fk: '↗', collection: '▦', field: '·', key: '🔑', group: '▸', info: 'ⓘ' };
 
   let bridge: Bridge | null = null;
+  const DISCONNECT = $('db-disconnect').textContent!;
   let info: BridgeInfo;
   let conns: Conn[] = [];
   let active: Conn | null = null;
@@ -268,13 +289,15 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
   let results: Result[] = [];
   let shown = 0;
   /** what the grid shows when it is a browsed table / collection / key (server pages) */
-  let browsing: { ref: Record<string, any>; offset: number; keys: any[] } | null = null;
+  let browsing: { ref: Record<string, any>; offset: number; keys: any[]; where?: Record<string, any>; sig: string } | null = null;
+  /** the trail of browsed tables (following foreign keys and references), for the breadcrumb and back */
+  let crumbs: { ref: Record<string, any>; where?: Record<string, any> }[] = [];
   let ddbMode: 'partiql' | 'query' | 'scan' = 'query';
   let ddbDesc: DdbDescribe | null = null;
   let ddbKeys: any[] = [];
 
   const editor = new Editor($('db-editor'));
-  const grid = new Grid($('db-grid'), T.grid);
+  const grid = new Grid($('db-grid'), { ...T.grid, follow: T.follow, refsBtn: T.refsBtn });
   const graph = new FkGraph($('db-graph'));
 
   const engineOf = (c: Conn | null): EngineInfo | undefined => (c ? info.engines.find((e) => e.id === c.engine) : undefined);
@@ -291,6 +314,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
     if (e instanceof BridgeError) {
       if (e.status === 0) return T.unreachable.replace('{a}', bridge?.base.replace('http://', '') ?? '');
       if (e.status === 401) return T.badToken;
+      if (e.data?.demo) return T.demoRo;
       return e.status === 403 && e.data?.denied ? `${T.denied} : ${e.message}` : e.message;
     }
     return String((e as Error)?.message ?? e);
@@ -313,7 +337,8 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
     saveBridge(bridge);
     start();
   });
-  $('db-disconnect').addEventListener('click', () => { saveBridge(null); bridge = null; active = null; showConnect(); });
+  $('db-disconnect').addEventListener('click', () => { saveBridge(null); bridge = null; active = null; history.replaceState(null, '', location.pathname + location.search); showConnect(); });
+  $('db-demo').addEventListener('click', () => { saveBridge({ base: DEMO, token: '' }); start(); });
 
   async function start() {
     bridge = loadBridge();
@@ -329,6 +354,14 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
     $('db-mode').innerHTML = info.write ? `<span class="text-terminal-red">⚠ ${esc(T.rw)}</span>` : esc(T.ro);
     $('db-store').textContent = `${T.store} ${info.store}${info.keychain ? ' · ' + T.keychain : ''}`;
     $('db-store').title = $('db-store').textContent!;
+    root.classList.toggle('demo', !!info.demo);
+    $('db-disconnect').textContent = info.demo ? T.quitDemo : DISCONNECT;
+    $('db-add').hidden = $('db-discover').hidden = !!info.demo;
+    if (info.demo) {
+      $('db-ver').textContent = `▶ ${T.demoBadge}`;
+      $('db-mode').textContent = T.demoMode;
+      $('db-store').textContent = '';
+    }
     const miss = info.engines.filter((e) => !e.available);
     $('db-missing').textContent = miss.map((e) => `✗ ${e.label}: pip3 install ${e.pip}`).join(' · ');
     await loadConns();
@@ -353,7 +386,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
     if (!conns.length) { ul.innerHTML = `<li class="text-terminal-dim p-1">${esc(T.noConns)}</li>`; return; }
     ul.innerHTML = conns.map((c) => {
       const e = engineOf(c);
-      return `<li class="db-conn${c.id === active?.id ? ' on' : ''}" data-id="${esc(c.id)}" title="${esc(e?.label ?? c.engine)}"><span class="dot" style="background:${esc(c.color || '#00ff41')}"></span><span class="truncate">${esc(c.name)}</span><span class="text-terminal-gray">${esc(e?.label.split(' ')[0] ?? c.engine)}</span>${c.readOnly ? '<span title="read-only">🔒</span>' : ''}${e && !e.available ? '<span class="text-terminal-red" title="driver">✗</span>' : ''}<button type="button" class="ed" data-edit="${esc(c.id)}" title="${esc(T.editConn)}">✎</button></li>`;
+      return `<li class="db-conn${c.id === active?.id ? ' on' : ''}" data-id="${esc(c.id)}" title="${esc(e?.label ?? c.engine)}"><span class="dot" style="background:${esc(c.color || '#00ff41')}"></span><span class="truncate">${esc(c.name)}</span><span class="text-terminal-gray">${esc(e?.label.split(' ')[0] ?? c.engine)}</span>${c.readOnly ? '<span title="read-only">🔒</span>' : ''}${e && !e.available ? '<span class="text-terminal-red" title="driver">✗</span>' : ''}${info.demo ? '' : `<button type="button" class="ed" data-edit="${esc(c.id)}" title="${esc(T.editConn)}">✎</button>`}</li>`;
     }).join('');
   }
   $('db-conns').addEventListener('click', (e) => {
@@ -527,7 +560,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
     ls.set('db-active', c.id);
     curDb = ''; curSchema = '';
     treeCache.clear(); tablePaths.clear(); editor.names.clear();
-    results = []; browsing = null; grid.clear(); $('db-meta').textContent = ''; $('db-rtabs').innerHTML = ''; $('db-explain-out').hidden = true;
+    results = []; browsing = null; crumbs = []; hideRefs(); renderCrumbs(); grid.clear(); $('db-meta').textContent = ''; $('db-rtabs').innerHTML = ''; $('db-explain-out').hidden = true;
     const e = engineOf(c)!;
     editor.setLang(e.lang, T.ph[e.lang]);
     editor.value = ls.get(`db-ed:${c.id}`) ?? '';
@@ -773,6 +806,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
 
   function showResults(rs: Result[], pick = -1) {
     results = rs;
+    hideRefs();
     shown = pick >= 0 ? pick : Math.max(0, rs.findIndex((r) => r.error) >= 0 ? rs.findIndex((r) => r.error) : rs.length - 1);
     // the last result with rows rather than the last status line
     if (pick < 0) for (let i = rs.length - 1; i >= 0; i--) if ((rs[i].rows?.length || rs[i].docs?.length) && !rs.some((r) => r.error)) { shown = i; break; }
@@ -795,6 +829,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
     }
     $<HTMLButtonElement>('db-csv').disabled = $<HTMLButtonElement>('db-json').disabled = !r || !!r.error;
     $('db-addrow').hidden = !(grid.editable && isUnlocked());
+    renderCrumbs();
   }
   $('db-rtabs').addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest('[data-r]') as HTMLElement | null;
@@ -816,29 +851,82 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
   const kib = (b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KiB` : `${(b / 1048576).toFixed(1)} MiB`);
   const estText = (e: Result['estimate'] & {}) => T.estimate({ fullScanRcu: e.fullScanRcu, pageRcu: e.pageRcu, items: e.items, bytes: kib(e.bytes), avg: e.avgItem });
 
-  async function browse(ref: Record<string, any>, offset: number, startKey?: any) {
+  async function browse(ref: Record<string, any>, offset: number, startKey?: any, where?: Record<string, any>, nav: 'reset' | 'push' | 'keep' = 'reset') {
     if (!active) return;
     if (grid.pending && !window.confirm(T.pending(grid.pending) + ' — ' + T.discard + ' ?')) return;
     if (tab !== 'query') setTab('query');
     msg(T.running);
     try {
-      const r = await api<Result>(bridge!, '/browse', { id: active.id, ref, limit: Math.min(limit(), 500), offset, startKey });
-      if (!browsing || JSON.stringify(browsing.ref) !== JSON.stringify(ref)) browsing = { ref, offset, keys: [] };
+      const r = await api<Result>(bridge!, '/browse', { id: active.id, ref, limit: Math.min(limit(), 500), offset, startKey, where });
+      const sig = JSON.stringify([ref, where ?? null]);
+      if (!browsing || browsing.sig !== sig) browsing = { ref, offset, keys: [], where, sig };
       browsing.offset = r.offset ?? offset;
+      if (nav === 'reset') crumbs = [{ ref, where }];
+      else if (nav === 'push') crumbs.push({ ref, where });
+      hideRefs();
       showResults([r], 0);
       msg('');
     } catch (e) { msg(errText(e), 'err'); }
   }
+  const refLabel = (ref: Record<string, any>) => String(ref.table ?? ref.collection ?? ref.key ?? '?');
+  const whereText = (w?: Record<string, any>) => (w && Object.keys(w).length ? Object.entries(w).map(([k, v]) => `${k} = ${typeof v === 'object' && v ? Object.values(v)[0] : v}`).join(', ') : '');
+  function renderCrumbs() {
+    const box = $('db-crumbs');
+    box.hidden = !browsing || !crumbs.length || (crumbs.length === 1 && !crumbs[0].where);
+    if (box.hidden) return;
+    box.innerHTML = (crumbs.length > 1 ? `<button type="button" class="db-crumb-back" data-back>${esc(T.back)}</button>` : '') +
+      crumbs.map((c, i) => `${i ? '<span class="text-terminal-dim">›</span>' : ''}<button type="button" class="db-crumb${i === crumbs.length - 1 ? ' on' : ''}" data-crumb="${i}">${esc(refLabel(c.ref))}${c.where ? ` <span class="text-terminal-dim">[${esc(whereText(c.where))}]</span>` : ''}</button>`).join('');
+  }
+  $('db-crumbs').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest('button') as HTMLElement | null;
+    if (!b) return;
+    const i = b.dataset.back !== undefined ? crumbs.length - 2 : Number(b.dataset.crumb);
+    if (i < 0 || i >= crumbs.length || (i === crumbs.length - 1 && b.dataset.back === undefined && browsing)) return;
+    crumbs = crumbs.slice(0, i + 1);
+    browse(crumbs[i].ref, 0, undefined, crumbs[i].where, 'keep');
+  });
+  grid.onFollow = (f, row) => {
+    const where = Object.fromEntries(f.refCols.map((rc, j) => [rc, row[f.cols[j]]]));
+    browse(f.ref, 0, undefined, where, 'push');
+  };
+  let refsRow: Record<string, any> | null = null;
+  function hideRefs() { $('db-refs').hidden = true; refsRow = null; }
+  grid.onRefs = async (row) => {
+    if (!active || !browsing) return;
+    const box = $('db-refs');
+    refsRow = row;
+    const pk = (results[shown]?.pk ?? []).map((k) => `${k} = ${whereText({ [k]: row[k] }).split(' = ')[1] ?? ''}`).join(', ');
+    const head = `<div class="flex items-center gap-2"><strong class="text-terminal-cyan">${esc(T.refsTitle)}</strong><span class="text-terminal-dim">${esc(refLabel(browsing.ref))}${pk ? ` [${esc(pk)}]` : ''}</span><button type="button" class="ml-auto text-terminal-dim" data-close>✕</button></div>`;
+    box.hidden = false;
+    box.innerHTML = head + `<p class="text-terminal-dim">${esc(T.loading)}</p>`;
+    try {
+      const r = await api<{ refs: RefGroup[] }>(bridge!, '/refs', { id: active.id, ref: browsing.ref, row });
+      if (refsRow !== row) return;
+      const groups = r.refs.map((g, i) => `<button type="button" class="db-ref${g.count === 0 ? ' zero' : ''}${g.error ? ' err' : ''}" data-g="${i}" ${g.count === 0 || g.error ? 'disabled' : ''} title="${esc(g.error ?? g.name)}">${esc(g.label)}.${esc(g.cols.join(', '))} <span class="n">(${g.error ? '!' : g.count ?? '?'})</span></button>`).join('');
+      box.innerHTML = head + (r.refs.length ? `<div class="flex flex-wrap gap-1 mt-1">${groups}</div>` : `<p class="text-terminal-dim">${esc(T.refsNone)}</p>`) +
+        (active.engine === 'dynamodb' ? `<p class="text-terminal-dim mt-1">${esc(T.refsCost)}</p>` : '');
+      box.onclick = (e) => {
+        const b = (e.target as HTMLElement).closest('button') as HTMLElement | null;
+        if (!b) return;
+        if (b.dataset.close !== undefined) return hideRefs();
+        const g = r.refs[Number(b.dataset.g)];
+        if (g) browse(g.ref, 0, undefined, Object.fromEntries(g.cols.map((c, j) => [c, row[g.refCols[j]]])), 'push');
+      };
+    } catch (e) {
+      box.innerHTML = head + `<p class="text-terminal-red">${esc(errText(e))}</p>`;
+      box.onclick = (ev) => { if ((ev.target as HTMLElement).closest('[data-close]')) hideRefs(); };
+    }
+  };
   function serverPage(dir: 1 | -1) {
     if (!browsing) return;
     const r = results[shown];
     if (active?.engine === 'dynamodb') {
-      if (dir > 0 && r.lastKey) { browsing.keys.push(r.lastKey); browse(browsing.ref, 0, r.lastKey); }
-      else if (dir < 0) { browsing.keys.pop(); browse(browsing.ref, 0, browsing.keys[browsing.keys.length - 1]); }
+      if (dir > 0 && r.lastKey) { browsing.keys.push(r.lastKey); browse(browsing.ref, 0, r.lastKey, browsing.where, 'keep'); }
+      else if (dir < 0) { browsing.keys.pop(); browse(browsing.ref, 0, browsing.keys[browsing.keys.length - 1], browsing.where, 'keep'); }
       return;
     }
     const n = Math.min(limit(), 500);
-    browse(browsing.ref, Math.max(0, browsing.offset + dir * n));
+    browse(browsing.ref, Math.max(0, browsing.offset + dir * n), undefined, browsing.where, 'keep');
   }
 
   async function explain(analyze: boolean) {
@@ -852,7 +940,7 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
       box.hidden = false;
       const lines = esc(r.text).split('\n').map((l) => (/Seq Scan|COLLSCAN|SCAN \w+$|Full scan|Table scan|ALL\b/.test(l) ? `<span class="bad">${l}</span>` : /Index|IXSCAN|SEARCH|USING/.test(l) ? `<span class="hot">${l}</span>` : l)).join('\n');
       box.innerHTML = `<pre class="db-plan whitespace-pre overflow-auto text-terminal-white">${lines}</pre>` + (r.plan ? `<details class="mt-1"><summary class="cursor-pointer text-terminal-dim">${esc(T.plan)}</summary><pre class="overflow-auto max-h-80">${jsonHtml(r.plan)}</pre></details>` : '');
-      if (r.table) { browsing = null; results = [r.table]; shown = 0; grid.set(r.table); meta(r.table); } else { grid.clear(); $('db-meta').textContent = ''; }
+      hideRefs(); if (r.table) { browsing = null; renderCrumbs(); results = [r.table]; shown = 0; grid.set(r.table); meta(r.table); } else { grid.clear(); $('db-meta').textContent = ''; }
       msg('');
     } catch (e) { msg(errText(e), 'err'); }
   }
@@ -926,14 +1014,14 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
         // what was applied is in the database: reload it, then keep the error in view
         const err = `${T.applied(n)} · ${T.failed}: ${describeChange(c)} — ${errText(e)}`;
         grid.clearChanges(false);
-        await browse(browsing.ref, browsing.offset);
+        await browse(browsing.ref, browsing.offset, undefined, browsing.where, 'keep');
         msg(err, 'err');
         return;
       }
     }
     msg(T.applied(n), 'ok');
     grid.clearChanges(false);
-    await browse(browsing.ref, browsing.offset);
+    await browse(browsing.ref, browsing.offset, undefined, browsing.where, 'keep');
     msg(T.applied(n), 'ok');
   });
 
@@ -974,22 +1062,48 @@ const code = 'bg-black/40 border border-terminal-green/20 rounded px-2 py-1 text
     $('db-qpane').hidden = t !== 'query';
     $('db-rpane').hidden = t !== 'rel';
     document.querySelectorAll<HTMLElement>('#db-tabs [data-tab]').forEach((b) => b.classList.toggle('bg-terminal-green/20', b.dataset.tab === t));
-    if (t === 'rel') loadRelations();
+    if (t === 'rel') { setGmode(gmode); loadRelations(); } else view3d?.hide();
   }
+  // 2D graph, 3D platforms or sphere
+  type Gmode = '2d' | '3d' | 'sphere';
+  let gmode: Gmode = (['2d', '3d', 'sphere'] as const).find((g) => g === ls.get('db-gmode')) ?? '2d';
+  let view3d: DbSchema3D | null = null;
+  let lastRel: Relations | null = null;
+  const gbtn = (g: Gmode) => document.querySelector(`#db-gmode [data-g="${g}"]`) as HTMLElement;
+  gbtn('2d').textContent = T.g2d; gbtn('3d').textContent = T.g3d; gbtn('sphere').textContent = T.gSphere;
+  function setGmode(g: Gmode) {
+    gmode = g;
+    ls.set('db-gmode', g);
+    (['2d', '3d', 'sphere'] as const).forEach((x) => gbtn(x).classList.toggle('bg-terminal-green/20', x === g));
+    $('db-graph').hidden = g !== '2d';
+    $('db-3d').hidden = g === '2d';
+    $('db-rel-help').textContent = g === '2d' ? T.relHelp : g === '3d' ? T.g3dHelp : '';
+    if (g === '2d') { view3d?.hide(); return; }
+    if (!view3d) view3d = new DbSchema3D($('db-3d'), { lang, onOpen: (t) => openTable(t) });
+    if (lastRel) view3d.update(lastRel);
+    view3d.show(g);
+  }
+  $('db-gmode').addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest('[data-g]') as HTMLElement | null;
+    if (b) setGmode(b.dataset.g as Gmode);
+  });
   async function loadRelations() {
     if (!active || !can('relations')) return;
     $('db-rel-info').textContent = T.loading;
     try {
       const r = await api<Relations>(bridge!, '/relations', { id: active.id, db: dbParam(), schema: curSchema || undefined });
       graph.set(r);
+      lastRel = r;
+      view3d?.update(r);
       $('db-rel-info').textContent = r.links.length ? `${r.tables.length} tables · ${r.links.length} FK` : T.noFk(r.tables.length);
     } catch (e) { $('db-rel-info').textContent = errText(e); }
   }
-  graph.onOpen = (t) => {
+  graph.onOpen = (t) => openTable(t);
+  function openTable(t: string) {
     const [a, b] = t.includes('.') ? t.split('.', 2) : [curSchema, t];
     const ref = active?.engine === 'postgres' ? { db: curDb, schema: a, table: b } : active?.engine === 'mysql' ? { db: t.includes('.') ? a : curDb, table: b } : { db: 'main', table: t };
     browse(ref, 0);
-  };
+  }
 
   // ── DynamoDB: Query / Scan with consumed capacity ──
   async function renderDdb() {

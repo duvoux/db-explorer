@@ -823,6 +823,9 @@ class Engine:
     def native(self, h, body, gate):
         raise ValueError(f"{self.label}: no native request")
 
+    def refs(self, h, body):
+        raise ValueError(f"{self.label}: no references between records")
+
 
 def result(columns, rows, truncated=False, ms=0, **extra):
     return {"columns": columns, "rows": [[cell(v) for v in r] for r in rows], "count": len(rows),
@@ -863,9 +866,82 @@ class SqlEngine(Engine):
             out.append(r)
         return {"results": out}
 
+    # ── Foreign keys: browse a filtered table, follow a value, list the rows pointing to a row ──
+
+    def lit(self, h, v, typ):
+        return sql_lit(v)
+
+    def cols_of(self, h, ref):
+        return self.columns(h, ref)[-2]
+
+    def where_sql(self, h, cols, where):
+        if not where:
+            return ""
+        if not isinstance(where, dict) or len(where) > 16:
+            raise ValueError("where must be an object of column: value")
+        types = {c["name"]: c["type"] for c in cols}
+        parts = []
+        for k, v in where.items():
+            if k not in types:
+                raise ValueError(f"no column {k}")
+            parts.append(f"{self.q(k)} IS NULL" if v is None else f"{self.q(k)} = {self.lit(h, v, types[k])}")
+        return " WHERE " + " AND ".join(parts)
+
+    def fks_out(self, h, ref):
+        """[{name, cols, label, ref, refCols}]: this table's foreign keys (cols here → refCols of ref)"""
+        return []
+
+    def fks_in(self, h, ref):
+        """[{name, cols, label, ref, refCols}]: the foreign keys pointing to this table (cols of ref → refCols here)"""
+        return []
+
+    def refs(self, h, body):
+        ref, row = body["ref"], body.get("row") or {}
+        if not isinstance(row, dict):
+            raise ValueError("row must be an object")
+        out = []
+        for f in self.fks_in(h, ref)[:60]:
+            if any(c not in row for c in f["refCols"]):
+                continue
+            g = dict(f, count=None)
+            try:
+                w = self.where_sql(h, self.cols_of(h, f["ref"]), {c: row[rc] for c, rc in zip(f["cols"], f["refCols"])})
+                g["count"] = int(self.rows(h, f["ref"].get("db"), f"SELECT count(*) FROM {self.qual(f['ref'])}{w}")[0][0])
+            except Exception as e:  # noqa: BLE001 - one table not readable: say so, keep the others
+                g["error"] = scrub(str(e))
+            out.append(g)
+        return {"refs": out}
+
+    def nav(self, h, ref, kind_ok):
+        """What a browse result adds for navigation"""
+        return {"fks": self.fks_out(h, ref) if kind_ok else [], "refs": kind_ok}
+
 
 def limit_of(body):
     return max(1, min(int(body.get("limit") or 200), ARGS.max_rows))
+
+
+def sql_lit(v):
+    """A standard SQL literal for a value from the page (a filter on a browsed table): numbers as they are, text quoted"""
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, (int, float)) and math.isfinite(v):
+        return repr(v)
+    if isinstance(v, (dict, list)):
+        v = json.dumps(v)
+    s = str(v)
+    if "\x00" in s or len(s) > 10000:
+        raise ValueError("bad filter value")
+    return "'" + s.replace("'", "''") + "'"
+
+
+def pg_base(t):
+    """A PostgreSQL type without its modifier: an explicit cast to char(2) or numeric(5,2) would silently truncate or
+    round, while the assignment to the column refuses a value that does not fit ("character" alone means char(1))"""
+    t = re.sub(r"\(\d+(,\d+)?\)", "", t)
+    return re.sub(r"^(character|bit)(?=$|\[)", lambda m: {"character": "bpchar", "bit": "varbit"}[m.group(1)], t)
 
 
 # ─ PostgreSQL ─
@@ -1009,10 +1085,38 @@ class Postgres(SqlEngine):
         _, kind, cols, pk = self.columns(h, ref)
         lim, off = limit_of(body), max(0, int(body.get("offset") or 0))
         order = " ORDER BY " + ", ".join(self.q(p) for p in pk) if pk else ""
-        r = self.run(h, ref.get("db"), f"SELECT * FROM {self.qual(ref)}{order} LIMIT {lim} OFFSET {off}", False, lim)
+        w = self.where_sql(h, cols, body.get("where"))
+        r = self.run(h, ref.get("db"), f"SELECT * FROM {self.qual(ref)}{w}{order} LIMIT {lim} OFFSET {off}", False, lim)
         r["columns"] = [{"name": c["name"], "type": c["type"], "pk": c["pk"]} for c in cols]
-        r.update(pk=pk, editable=bool(pk) and kind in ("r", "p"), offset=off)
+        r.update(pk=pk, editable=bool(pk) and kind in ("r", "p"), offset=off, **self.nav(h, ref, kind in ("r", "p")))
         return r
+
+    def lit(self, h, v, typ):
+        if v is None:
+            return "NULL"
+        return sql_lit(str(v).lower() if isinstance(v, bool) else v) + "::" + pg_base(typ)
+
+    FK_SQL = """
+        SELECT c.conname, n.nspname, t.relname,
+          ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY k(att, i) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.att ORDER BY k.i),
+          ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY k(att, i) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.att ORDER BY k.i)
+        FROM pg_constraint c JOIN pg_class t ON t.oid = c.{other} JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE c.contype = 'f' AND c.{this} = %s ORDER BY 1"""
+
+    def fk_list(self, h, ref, incoming):
+        """conkey: columns of the referencing table, confkey: those of the referenced one"""
+        oid, _ = self.oid(h, ref)
+        sch = ref.get("schema") or "public"
+        sql = self.FK_SQL.format(this="confrelid" if incoming else "conrelid", other="conrelid" if incoming else "confrelid")
+        return [{"name": name, "cols": list(conkey), "refCols": list(confkey),
+                 "label": rel if nsp == sch else f"{nsp}.{rel}", "ref": {"db": ref.get("db"), "schema": nsp, "table": rel}}
+                for name, nsp, rel, conkey, confkey in self.rows(h, ref.get("db"), sql, (oid,))]
+
+    def fks_out(self, h, ref):
+        return self.fk_list(h, ref, False)
+
+    def fks_in(self, h, ref):
+        return self.fk_list(h, ref, True)
 
     def explain(self, h, body):
         text = split_sql(str(body.get("text") or ""))
@@ -1038,12 +1142,7 @@ class Postgres(SqlEngine):
         _, kind, cols, pk = self.columns(h, ref)
         if not pk:
             raise ValueError("no primary key: rows of this table cannot be edited one by one")
-        # the cast drops the type's modifier: an explicit cast to char(2) or numeric(5,2) would silently truncate or
-        # round, while the assignment to the column refuses a value that does not fit ("character" alone means char(1))
-        def base(t):
-            t = re.sub(r"\(\d+(,\d+)?\)", "", t)
-            return re.sub(r"^(character|bit)(?=$|\[)", lambda m: {"character": "bpchar", "bit": "varbit"}[m.group(1)], t)
-        types = {c["name"]: base(c["type"]) for c in cols}
+        types = {c["name"]: pg_base(c["type"]) for c in cols}
         op, key, vals = body.get("op"), body.get("key") or {}, body.get("values") or {}
         for k in list(key) + list(vals):
             if k not in types:
@@ -1086,8 +1185,9 @@ class Postgres(SqlEngine):
 
     def relations(self, h, body):
         db, schema = body.get("db"), body.get("schema") or "public"
-        tables = [r[0] for r in self.rows(h, db, "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-                                          "WHERE n.nspname = %s AND c.relkind IN ('r','p') AND NOT c.relispartition ORDER BY 1", (schema,))]
+        tr = self.rows(h, db, "SELECT c.relname, c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                       "WHERE n.nspname = %s AND c.relkind IN ('r','p') AND NOT c.relispartition ORDER BY 1", (schema,))
+        tables = [r[0] for r in tr]
         links = self.rows(h, db, """
             SELECT cn.nspname, cl.relname, fn.nspname, fl.relname, c.conname,
               (SELECT string_agg(a.attname, ', ' ORDER BY k.n) FROM unnest(c.conkey) WITH ORDINALITY k(att, n)
@@ -1098,8 +1198,8 @@ class Postgres(SqlEngine):
             JOIN pg_class fl ON fl.oid = c.confrelid JOIN pg_namespace fn ON fn.oid = fl.relnamespace
             WHERE c.contype = 'f' AND (cn.nspname = %s OR fn.nspname = %s) ORDER BY 2, 5""", (schema, schema))
         nm = lambda s, t: t if s == schema else f"{s}.{t}"  # noqa: E731
-        return {"tables": tables, "links": [{"from": nm(a, b), "to": nm(c, d), "name": n, "cols": fc, "refCols": tc}
-                                            for a, b, c, d, n, fc, tc in links]}
+        return {"tables": tables, "rows": {t: int(n) for t, n in tr if n is not None and n >= 0},
+                "links": [{"from": nm(a, b), "to": nm(c, d), "name": n, "cols": fc, "refCols": tc} for a, b, c, d, n, fc, tc in links]}
 
     def close(self, h):
         for c in h["conns"].values():
@@ -1249,10 +1349,39 @@ class Mysql(SqlEngine):
         kind, cols, pk = self.columns(h, ref)
         lim, off = limit_of(body), max(0, int(body.get("offset") or 0))
         order = " ORDER BY " + ", ".join(self.q(p) for p in pk) if pk else ""
-        r = self.run(h, None, f"SELECT * FROM {self.qual(ref)}{order} LIMIT {lim} OFFSET {off}", False, lim)
+        w = self.where_sql(h, cols, body.get("where"))
+        r = self.run(h, None, f"SELECT * FROM {self.qual(ref)}{w}{order} LIMIT {lim} OFFSET {off}", False, lim)
         r["columns"] = [{"name": c["name"], "type": c["type"], "pk": c["pk"]} for c in cols]
-        r.update(pk=pk, editable=bool(pk) and kind == "BASE TABLE", offset=off)
+        r.update(pk=pk, editable=bool(pk) and kind == "BASE TABLE", offset=off, **self.nav(h, ref, kind == "BASE TABLE"))
         return r
+
+    def lit(self, h, v, typ):
+        if v is None:
+            return "NULL"
+        if isinstance(v, bool):
+            v = int(v)
+        if isinstance(v, (dict, list)):
+            v = json.dumps(v)
+        if isinstance(v, float) and not math.isfinite(v):
+            raise ValueError("bad filter value")
+        return self.live(h).escape(v)  # quotes and escapes backslashes too (sql_mode without NO_BACKSLASH_ESCAPES)
+
+    def fk_rows(self, h, db, table, incoming):
+        sep = "'\x1f'"  # SEPARATOR takes a literal: a control character no column name has
+        return self.rows(h, None, "SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, "
+                         f"GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION SEPARATOR {sep}), "
+                         f"GROUP_CONCAT(REFERENCED_COLUMN_NAME ORDER BY ORDINAL_POSITION SEPARATOR {sep}) "
+                         "FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_NAME IS NOT NULL AND "
+                         + ("REFERENCED_TABLE_SCHEMA = %s AND REFERENCED_TABLE_NAME = %s" if incoming else "TABLE_SCHEMA = %s AND TABLE_NAME = %s")
+                         + " GROUP BY 1, 2, 3, 4, 5 ORDER BY 3, 1", (db, table))
+
+    def fks_out(self, h, ref):
+        return [{"name": n, "cols": c.split("\x1f"), "refCols": rc.split("\x1f"), "label": rt if rs == ref["db"] else f"{rs}.{rt}",
+                 "ref": {"db": rs, "table": rt}} for n, _, _, rs, rt, c, rc in self.fk_rows(h, ref["db"], ref["table"], False)]
+
+    def fks_in(self, h, ref):
+        return [{"name": n, "cols": c.split("\x1f"), "refCols": rc.split("\x1f"), "label": t if s_ == ref["db"] else f"{s_}.{t}",
+                 "ref": {"db": s_, "table": t}} for n, s_, t, _, _, c, rc in self.fk_rows(h, ref["db"], ref["table"], True)]
 
     def explain(self, h, body):
         text = split_sql(str(body.get("text") or ""))
@@ -1319,8 +1448,8 @@ class Mysql(SqlEngine):
         db = body.get("db") or h["cfg"].get("database")
         if not db:
             raise ValueError("choose a database")
-        tables = [r[0] for r in self.rows(h, None, "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1", (db,))]
-        return {"tables": tables, "links": self.fks(h, db)}
+        tr = self.rows(h, None, "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1", (db,))
+        return {"tables": [t for t, _ in tr], "rows": {t: int(n) for t, n in tr if n is not None}, "links": self.fks(h, db)}
 
     def close(self, h):
         try:
@@ -1411,10 +1540,33 @@ class Sqlite(SqlEngine):
         kind, cols, pk = self.columns(h, ref)
         lim, off = limit_of(body), max(0, int(body.get("offset") or 0))
         order = " ORDER BY " + ", ".join(self.q(p) for p in pk) if pk else ""
-        r = self.run(h, None, f"SELECT * FROM {self.q(ref['table'])}{order} LIMIT {lim} OFFSET {off}", False, lim)
+        w = self.where_sql(h, cols, body.get("where"))
+        r = self.run(h, None, f"SELECT * FROM {self.q(ref['table'])}{w}{order} LIMIT {lim} OFFSET {off}", False, lim)
         r["columns"] = [{"name": c["name"], "type": c["type"], "pk": c["pk"]} for c in cols]
-        r.update(pk=pk, editable=bool(pk) and kind == "table", offset=off)
+        r.update(pk=pk, editable=bool(pk) and kind == "table", offset=off, **self.nav(h, ref, kind == "table"))
         return r
+
+    def fk_groups(self, h, table):
+        groups = {}
+        for r in self.rows(h, None, f"PRAGMA foreign_key_list({self.q(table)})"):
+            g = groups.setdefault(r[0], {"name": f"fk_{table}_{r[0]}", "to": r[2], "cols": [], "refCols": []})
+            g["cols"].append(r[3])
+            g["refCols"].append(r[4])
+        for g in groups.values():
+            if None in g["refCols"]:  # REFERENCES t without columns: its primary key
+                g["refCols"] = self.columns(h, {"table": g["to"]})[2]
+        return list(groups.values())
+
+    def fks_out(self, h, ref):
+        return [{"name": g["name"], "cols": g["cols"], "refCols": g["refCols"], "label": g["to"], "ref": {"db": "main", "table": g["to"]}}
+                for g in self.fk_groups(h, ref["table"])]
+
+    def fks_in(self, h, ref):
+        out = []
+        for (t,) in self.rows(h, None, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY 1"):
+            out += [{"name": g["name"], "cols": g["cols"], "refCols": g["refCols"], "label": t, "ref": {"db": "main", "table": t}}
+                    for g in self.fk_groups(h, t) if g["to"].lower() == ref["table"].lower()]
+        return out
 
     def explain(self, h, body):
         text = split_sql(str(body.get("text") or ""))
@@ -1464,7 +1616,13 @@ class Sqlite(SqlEngine):
 
     def relations(self, h, body):
         tables = [r[0] for r in self.rows(h, None, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY 1")]
-        return {"tables": tables, "links": [lk for t in tables for lk in self.fks(h, t)]}
+        rows = {}
+        for t in tables[:300]:
+            try:
+                rows[t] = int(self.run(h, None, f"SELECT count(*) FROM {self.q(t)}", False, 1)["rows"][0][0])
+            except Exception:  # noqa: BLE001 - too slow on a big file: no size for this one
+                pass
+        return {"tables": tables, "rows": rows, "links": [lk for t in tables for lk in self.fks(h, t)]}
 
     def close(self, h):
         for c in (h["conn"], h["rw"]):
@@ -1651,10 +1809,69 @@ class Mongo(Engine):
         ref = body["ref"]
         lim, off = limit_of(body), max(0, int(body.get("offset") or 0))
         c = h["client"][ref["db"]][ref["collection"]]
-        flt = bson_in(body["filter"]) if isinstance(body.get("filter"), dict) else {}
+        flt = body.get("where") if isinstance(body.get("where"), dict) else body.get("filter")
+        flt = bson_in(flt) if isinstance(flt, dict) else {}
         docs = list(c.find(flt, max_time_ms=ARGS.timeout * 1000).sort("_id", 1).skip(off).limit(lim + 1))
+        fields = sorted({k for d in docs for k in d})
         return {"docs": [bson_out(d) for d in docs[:lim]], "count": min(len(docs), lim), "truncated": len(docs) > lim,
-                "offset": off, "pk": ["_id"], "editable": True}
+                "offset": off, "pk": ["_id"], "editable": True, "fks": self.fks_out(h, ref, fields), "refs": True}
+
+    # A MongoDB database has no foreign keys: a field customer_id (or customerId) is taken as pointing to the _id of the
+    # collection customer, customers… when there is one
+
+    @staticmethod
+    def id_base(field):
+        m = re.match(r"^(.+?)(_id|Id|ID)$", field)
+        return m.group(1).lower() if m and field != "_id" else None
+
+    @staticmethod
+    def names_for(base):
+        return {base, base + "s", base + "es", base[:-1] + "ies" if base.endswith("y") else base}
+
+    @staticmethod
+    def singular(name):
+        n = name.lower()
+        return {n, n[:-3] + "y" if n.endswith("ies") else n, n[:-2] if n.endswith("es") else n, n[:-1] if n.endswith("s") else n}
+
+    def fks_out(self, h, ref, fields):
+        try:
+            colls = h["client"][ref["db"]].list_collection_names()
+        except Exception:  # noqa: BLE001
+            return []
+        low = {c.lower(): c for c in colls}
+        out = []
+        for f in fields:
+            base = self.id_base(f)
+            target = next((low[n] for n in sorted(self.names_for(base)) if n in low), None) if base else None
+            if target:
+                out.append({"name": f, "cols": [f], "refCols": ["_id"], "label": target, "ref": {"db": ref["db"], "collection": target}})
+        return out
+
+    def refs(self, h, body):
+        ref, row = body["ref"], body.get("row") or {}
+        if "_id" not in row:
+            raise ValueError("no _id in this document")
+        db = h["client"][ref["db"]]
+        key = bson_in({"v": row["_id"]})["v"]
+        bases = self.singular(ref["collection"])
+        out = []
+        for coll in sorted(db.list_collection_names())[:100]:
+            c = db[coll]
+            try:
+                sample = c.find_one({}, max_time_ms=3000) or {}
+                fields = {k for k in sample if self.id_base(k) in bases}
+                for doc in c.aggregate([{"$sample": {"size": 20}}], maxTimeMS=3000):
+                    fields |= {k for k in doc if self.id_base(k) in bases}
+            except Exception:  # noqa: BLE001 - a view or no right
+                continue
+            for f in sorted(fields):
+                g = {"name": f, "cols": [f], "refCols": ["_id"], "label": coll, "ref": {"db": ref["db"], "collection": coll}, "count": None}
+                try:
+                    g["count"] = c.count_documents({f: key}, maxTimeMS=5000)
+                except Exception as e:  # noqa: BLE001
+                    g["error"] = scrub(str(e))
+                out.append(g)
+        return {"refs": out}
 
     def explain(self, h, body):
         db = h["client"][body.get("db") or h["db"]]
@@ -1920,9 +2137,95 @@ class Dynamo(Engine):
 
     def browse(self, h, body):
         ref = body["ref"]
-        r = self.native(h, {"op": "scan", "table": ref["table"], "limit": limit_of(body), "startKey": body.get("startKey"), "maxPages": 1}, lambda *a: None)
-        r.update(pk=self.keys_of(h, ref["table"]), editable=True)
+        where = body.get("where")
+        if isinstance(where, dict) and where:  # following a reference: a Query on the table or on an index, never a Scan
+            index, keys = self.key_for(h, ref["table"], list(where))
+            r = self.native(h, {"op": "query", "table": ref["table"], "index": index, "limit": limit_of(body), "startKey": body.get("startKey"),
+                                "maxPages": 1, "keyCondition": " AND ".join(f"#k{i} = :v{i}" for i in range(len(keys))),
+                                "names": {f"#k{i}": k for i, k in enumerate(keys)}, "values": {f":v{i}": where[k] for i, k in enumerate(keys)}},
+                            lambda *a: None)
+            editable = index is None
+        else:
+            r = self.native(h, {"op": "scan", "table": ref["table"], "limit": limit_of(body), "startKey": body.get("startKey"), "maxPages": 1}, lambda *a: None)
+            editable = True
+        fields = sorted({k for d in r["docs"] for k in d})
+        r.update(pk=self.keys_of(h, ref["table"]), editable=editable, fks=self.fks_out(h, ref, fields), refs=True)
         return r
+
+    # DynamoDB has no foreign keys either: an attribute is taken as pointing to another table when it is named like that
+    # table's partition key (or table_id / tableId); following one is a Query, never a Scan
+
+    def key_sets(self, h, table):
+        """[(index or None, hash, range or None)] of a table and of its global secondary indexes"""
+        d = self.describe(h, table)
+        ks = lambda keys: ({k["KeyType"]: k["AttributeName"] for k in keys})  # noqa: E731
+        out = [(None, ks(d["KeySchema"]))]
+        out += [(g["IndexName"], ks(g["KeySchema"])) for g in d.get("GlobalSecondaryIndexes", [])]
+        return [(i, k.get("HASH"), k.get("RANGE")) for i, k in out]
+
+    def key_for(self, h, table, attrs):
+        for index, hk, rk in self.key_sets(h, table):
+            if hk in attrs and set(attrs) <= {hk, rk}:
+                return index, [a for a in (hk, rk) if a in attrs]
+        raise ValueError(f"{table}: no key or index on {', '.join(attrs)}, and a Scan is not run to follow a reference")
+
+    def fks_out(self, h, ref, fields):
+        own = self.key_sets(h, ref["table"])[0][1]
+        out = []
+        try:
+            others = [t for t in self.tables(h) if t != ref["table"]][:50]
+        except Exception:  # noqa: BLE001
+            return []
+        for f in fields:
+            if f == own:
+                continue
+            base = Mongo.id_base(f)
+            for t in others:
+                try:
+                    hk = self.key_sets(h, t)[0][1]
+                except Exception:  # noqa: BLE001
+                    continue
+                if f == hk or (base and t.lower() in Mongo.names_for(base) and hk):
+                    out.append({"name": f, "cols": [f], "refCols": [hk], "label": t, "ref": {"table": t}})
+                    break
+        return out
+
+    def refs(self, h, body):
+        ref, row = body["ref"], body.get("row") or {}
+        own = self.key_sets(h, ref["table"])[0][1]
+        if own not in row:
+            raise ValueError(f"no {own} in this item")
+        names = {b + suf for b in Mongo.singular(ref["table"]) for suf in ("_id", "Id")}
+        if own.lower() not in ("id", "pk", "_id", "key"):  # a generic name says nothing about the table
+            names.add(own)
+        out = []
+        for t in self.tables(h)[:50]:
+            try:
+                sets = self.key_sets(h, t)
+            except Exception:  # noqa: BLE001
+                continue
+            for index, hk, _ in sets:
+                if hk not in names or (t == ref["table"] and index is None):
+                    continue
+                g = {"name": index or hk, "cols": [hk], "refCols": [own], "label": t + (f" · {index}" if index else ""),
+                     "ref": {"table": t}, "count": None}
+                try:
+                    kw = {"TableName": t, "Select": "COUNT", "KeyConditionExpression": "#k = :v", "ExpressionAttributeNames": {"#k": hk},
+                          "ExpressionAttributeValues": self.item_in({":v": row[own]})}
+                    if index:
+                        kw["IndexName"] = index
+                    n, pages = 0, 0
+                    while pages < 10:
+                        r = h["client"].query(**kw)
+                        n, pages = n + r.get("Count", 0), pages + 1
+                        if not r.get("LastEvaluatedKey"):
+                            break
+                        kw["ExclusiveStartKey"] = r["LastEvaluatedKey"]
+                    g["count"] = n
+                except Exception as e:  # noqa: BLE001
+                    g["error"] = scrub(str(e))
+                out.append(g)
+        return {"refs": out}
 
     def edit(self, h, body):
         table = body["ref"]["table"]
@@ -2393,7 +2696,7 @@ def make_handler(cfg, store, sessions):
                 return
             path = urlsplit(self.path).path
             routes = ("/connections/save", "/connections/delete", "/connect", "/disconnect", "/tree", "/query", "/explain",
-                      "/browse", "/edit", "/relations", "/native")
+                      "/browse", "/edit", "/relations", "/native", "/refs")
             if path not in routes:
                 return self.fail(404, "unknown path")
             body = self.body()
@@ -2471,6 +2774,10 @@ def make_handler(cfg, store, sessions):
                 return eng.browse(h, body)
             if path == "/relations":
                 return eng.relations(h, body)
+            if path == "/refs":
+                if not isinstance(body.get("ref"), dict) or not isinstance(body.get("row"), dict):
+                    raise ValueError("ref and row must be objects")
+                return eng.refs(h, body)
             if path == "/native":
                 return eng.native(h, body, gate)
             if path == "/edit":

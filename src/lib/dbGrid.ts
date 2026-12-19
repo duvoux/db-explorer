@@ -3,11 +3,13 @@
 // (MongoDB, DynamoDB), rows marked for deletion and new rows. Nothing is sent from here: the page applies the
 // changes through the bridge after its confirmation.
 
-import { cellText, escapeHtml, tabular, type Column, type Result } from './db';
+import { cellText, escapeHtml, tabular, type Column, type Fk, type Result } from './db';
 
 export interface GridText {
   page: (a: number, b: number, n: number) => string; prev: string; next: string; nul: string; grid: string; docs: string;
   edit: string; del: string; undel: string; empty: string; sortHint: string; more: string;
+  /** foreign key navigation (set by the page) */
+  follow?: string; refsBtn?: string;
 }
 
 export interface Change { kind: 'update' | 'delete' | 'insert'; row?: number; key?: Record<string, any>; values?: Record<string, any>; doc?: any; before?: any }
@@ -35,6 +37,11 @@ export class Grid {
   onEditDoc: (row: number) => void = () => {};
   /** server-side paging of a browsed table (direction) */
   onServerPage: ((dir: 1 | -1) => void) | null = null;
+  /** a foreign key value clicked: open the referenced row */
+  onFollow: ((fk: Fk, row: Record<string, any>) => void) | null = null;
+  /** the rows pointing to this one */
+  onRefs: ((row: Record<string, any>) => void) | null = null;
+  private fkOf = new Map<string, number>();
 
   constructor(private box: HTMLElement, private T: GridText) {
     box.addEventListener('click', (e) => this.click(e));
@@ -50,6 +57,8 @@ export class Grid {
     if (!keep) { this.page = 0; this.sortCol = -1; }
     if (!this.docs && this.view === 'docs') this.view = 'grid';
     this.editable = !!r.editable && !!r.pk?.length;
+    this.fkOf.clear();
+    (r.fks ?? []).forEach((f, k) => f.cols.forEach((c) => { if (!this.fkOf.has(c)) this.fkOf.set(c, k); }));
     this.clearChanges(false);
     this.sort();
     this.render();
@@ -70,6 +79,29 @@ export class Grid {
     if (this.docs) return Object.fromEntries(pk.map((k) => [k, this.docs![i]?.[k]]));
     return Object.fromEntries(pk.map((k) => [k, this.rows[i][this.columns.findIndex((c) => c.name === k)]]));
   }
+
+  /** Row i as an object (column → value) */
+  rowObj(i: number): Record<string, any> {
+    if (this.docs) return this.docs[i] ?? {};
+    return Object.fromEntries(this.columns.map((c, j) => [c.name, this.rows[i]?.[j]]));
+  }
+
+  /** A value that can be followed: a scalar, or an extended JSON wrapper such as {"$oid": …} */
+  private linkable(v: any) {
+    return v !== null && v !== undefined && (typeof v !== 'object' || (!Array.isArray(v) && Object.keys(v).length === 1 && Object.keys(v)[0].startsWith('$')));
+  }
+
+  /** A cell of a foreign key column: the value opens the referenced row (a small → beside it while editing) */
+  private fkCell(name: string, v: any, i: number, html: string, editing: boolean): string {
+    const k = this.fkOf.get(name);
+    if (k === undefined || !this.onFollow || !this.linkable(v)) return html;
+    const f = this.result!.fks![k];
+    const title = escapeHtml(`${this.T.follow ?? ''} → ${f.label}`);
+    return editing ? `${html} <button type="button" class="db-fk-go" data-fk="${k}" data-frow="${i}" title="${title}">→</button>`
+      : `<button type="button" class="db-fk" data-fk="${k}" data-frow="${i}" title="${title}">${html}</button>`;
+  }
+
+  private get navRefs() { return !!(this.onRefs && this.result?.refs); }
 
   /** The changes, in the order they will be applied */
   changes(): Change[] {
@@ -130,28 +162,34 @@ export class Grid {
         const i = isNew ? -1 : this.order[p];
         const doc = isNew ? this.inserts[p - this.rows.length] : this.docEdits.get(i) ?? this.docs[i];
         const st = isNew ? ' new' : this.deleted.has(i) ? ' gone' : this.docEdits.has(i) ? ' dirty' : '';
-        items.push(`<li class="db-doc${st}" data-row="${i}">${this.editable && this.unlocked && !isNew ? `<span class="db-doc-acts"><button type="button" data-edit="${i}">✎ ${T.edit}</button><button type="button" data-del="${i}">${this.deleted.has(i) ? '↺ ' + T.undel : '✕ ' + T.del}</button></span>` : ''}<pre>${jsonHtml(doc)}</pre></li>`);
+        const nav = isNew ? [] : [
+          ...(this.result?.fks ?? []).map((f, k) => (this.onFollow && f.cols.every((c) => this.linkable(doc?.[c])) ? `<button type="button" class="db-fk" data-fk="${k}" data-frow="${i}" title="${escapeHtml(T.follow ?? '')}">${escapeHtml(f.cols.join(', '))} → ${escapeHtml(f.label)}</button>` : '')),
+          this.navRefs ? `<button type="button" class="db-fk" data-refs="${i}">⇠ ${escapeHtml(T.refsBtn ?? '')}</button>` : '',
+        ].filter(Boolean);
+        items.push(`<li class="db-doc${st}" data-row="${i}">${this.editable && this.unlocked && !isNew ? `<span class="db-doc-acts"><button type="button" data-edit="${i}">✎ ${T.edit}</button><button type="button" data-del="${i}">${this.deleted.has(i) ? '↺ ' + T.undel : '✕ ' + T.del}</button></span>` : ''}${nav.length ? `<div class="db-doc-nav">${nav.join('')}</div>` : ''}<pre>${jsonHtml(doc)}</pre></li>`);
       }
       this.box.innerHTML = pager + `<ul class="db-docs">${items.join('')}</ul>`;
       return;
     }
     const canEdit = this.editable && this.unlocked;
-    const head = `<tr>${canEdit ? '<th class="db-act"></th>' : ''}${this.columns.map((c, j) => `<th data-sort="${j}" title="${escapeHtml((c.type || '') + ' · ' + T.sortHint)}">${c.pk ? '🔑 ' : ''}${escapeHtml(c.name)}${this.sortCol === j ? (this.sortDir > 0 ? ' ▴' : ' ▾') : ''}</th>`).join('')}</tr>`;
+    const refs = this.navRefs;
+    const head = `<tr>${refs ? '<th class="db-nav"></th>' : ''}${canEdit ? '<th class="db-act"></th>' : ''}${this.columns.map((c, j) => `<th data-sort="${j}" title="${escapeHtml((c.type || '') + ' · ' + T.sortHint)}">${c.pk ? '🔑 ' : ''}${escapeHtml(c.name)}${this.sortCol === j ? (this.sortDir > 0 ? ' ▴' : ' ▾') : ''}</th>`).join('')}</tr>`;
     const body: string[] = [];
     for (let p = a; p < b; p++) {
       if (p >= this.rows.length) {
         const n = p - this.rows.length;
         const vals = this.inserts[n];
-        body.push(`<tr class="new" data-new="${n}">${canEdit ? `<td class="db-act"><button type="button" data-unnew="${n}">✕</button></td>` : ''}${this.columns.map((c) => `<td data-ncol="${escapeHtml(c.name)}">${vals[c.name] === undefined ? '<span class="db-null">default</span>' : this.cell(vals[c.name])}</td>`).join('')}</tr>`);
+        body.push(`<tr class="new" data-new="${n}">${refs ? '<td class="db-nav"></td>' : ''}${canEdit ? `<td class="db-act"><button type="button" data-unnew="${n}">✕</button></td>` : ''}${this.columns.map((c) => `<td data-ncol="${escapeHtml(c.name)}">${vals[c.name] === undefined ? '<span class="db-null">default</span>' : this.cell(vals[c.name])}</td>`).join('')}</tr>`);
         continue;
       }
       const i = this.order[p];
       const ed = this.edits.get(i);
       const gone = this.deleted.has(i);
-      body.push(`<tr data-row="${i}" class="${gone ? 'gone' : ed || this.docEdits.has(i) ? 'dirty' : ''}">${canEdit ? `<td class="db-act"><button type="button" data-del="${i}" title="${gone ? T.undel : T.del}">${gone ? '↺' : '✕'}</button>${this.docs ? `<button type="button" data-edit="${i}" title="${T.edit}">✎</button>` : ''}</td>` : ''}${this.rows[i].map((v, j) => {
+      body.push(`<tr data-row="${i}" class="${gone ? 'gone' : ed || this.docEdits.has(i) ? 'dirty' : ''}">${refs ? `<td class="db-nav"><button type="button" data-refs="${i}" title="${escapeHtml(T.refsBtn ?? '')}">⇠</button></td>` : ''}${canEdit ? `<td class="db-act"><button type="button" data-del="${i}" title="${gone ? T.undel : T.del}">${gone ? '↺' : '✕'}</button>${this.docs ? `<button type="button" data-edit="${i}" title="${T.edit}">✎</button>` : ''}</td>` : ''}${this.rows[i].map((v, j) => {
         const name = this.columns[j].name;
         const changed = ed && name in ed;
-        return `<td data-col="${j}"${changed ? ' class="dirty"' : ''}>${this.cell(changed ? ed![name] : this.docs && this.docEdits.has(i) ? this.docEdits.get(i)[name] : v)}</td>`;
+        const shown = changed ? ed![name] : this.docs && this.docEdits.has(i) ? this.docEdits.get(i)[name] : v;
+        return `<td data-col="${j}"${changed ? ' class="dirty"' : ''}>${changed ? this.cell(shown) : this.fkCell(name, v, i, this.cell(shown), canEdit)}</td>`;
       }).join('')}</tr>`);
     }
     this.box.innerHTML = pager + `<div class="db-table-wrap"><table class="db-table"><thead>${head}</thead><tbody>${body.join('')}</tbody></table></div>`;
@@ -160,6 +198,8 @@ export class Grid {
   private click(e: Event) {
     const t = (e.target as HTMLElement).closest('button, th') as HTMLElement | null;
     if (!t) return;
+    if (t.dataset.fk !== undefined) { const f = this.result?.fks?.[Number(t.dataset.fk)]; if (f) this.onFollow?.(f, this.rowObj(Number(t.dataset.frow))); return; }
+    if (t.dataset.refs !== undefined) { this.onRefs?.(this.rowObj(Number(t.dataset.refs))); return; }
     if (t.dataset.view) { this.view = t.dataset.view as 'grid' | 'docs'; this.render(); return; }
     if (t.dataset.page) { this.page += Number(t.dataset.page); this.render(); return; }
     if (t.dataset.spage) { this.onServerPage?.(Number(t.dataset.spage) as 1 | -1); return; }
@@ -185,7 +225,7 @@ export class Grid {
   private dbl(e: Event) {
     if (!(this.editable && this.unlocked)) return;
     const td = (e.target as HTMLElement).closest('td') as HTMLElement | null;
-    if (!td || td.querySelector('input') || td.classList.contains('db-act')) return;
+    if (!td || td.querySelector('input') || td.classList.contains('db-act') || td.classList.contains('db-nav') || (e.target as HTMLElement).closest('.db-fk-go')) return;
     const tr = td.parentElement as HTMLElement;
     if (this.docs && tr.dataset.row) { this.onEditDoc(Number(tr.dataset.row)); return; }
     let cur: any, save: (v: any) => void;
