@@ -38,3 +38,7 @@ which keep their own licenses (see src-tauri/Cargo.lock).
 
 npm dependencies (Astro, Tailwind CSS, Babylon.js, sql.js) keep their own licenses; they are not copied into this
 repository. sql.js (MIT) is bundled into the built page and the desktop app; it embeds SQLite (public domain).
+
+- Geist and Geist Mono (https://github.com/vercel/geist-font), the fonts of the built page and the desktop app,
+  from the npm packages @fontsource/geist and @fontsource/geist-mono: SIL Open Font License 1.1. They are not
+  copied into this repository.

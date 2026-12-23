@@ -1,6 +1,8 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import DbExplorer from '../components/DbExplorer.astro';
+import ToolIntro from '../components/ToolIntro.astro';
+import ToolMap from '../components/ToolMap.astro';
 ---
 
 <Layout lang="fr" title="Client de bases de données" description="Client de bases de données dans le navigateur : PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB et Redis, via un petit pont local. Arbre du schéma, éditeur, résultats paginés, EXPLAIN, édition protégée, relations.">
@@ -12,8 +14,12 @@ import DbExplorer from '../components/DbExplorer.astro';
           <a href="/es/db" class="text-xs border border-terminal-yellow/50 text-terminal-yellow hover:bg-terminal-yellow/10 px-3 py-1 rounded">Español</a>
       </div>
     </div>
-    <h1 class="text-3xl text-terminal-green font-bold mb-2">🗄️ Bases de données</h1>
-    <p class="text-terminal-dim text-sm mb-6">Vos bases, ouvertes depuis cette page : PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB et Redis. Un gestionnaire de connexions (mots de passe saisis une fois et gardés par le pont, ou lus dans ~/.pgpass, ~/.my.cnf et vos variables d’environnement ; tunnel SSH ou SSM au besoin) ; l’arbre du schéma (bases, schémas, tables, vues, colonnes, index, clés étrangères, collections avec les types de leurs champs, clés Redis groupées par préfixe) ; un éditeur avec coloration et complétion des tables et colonnes ; les résultats paginés, triables, en tableau ou en documents, exportables en CSV ou JSON ; EXPLAIN et EXPLAIN ANALYZE avec le plan ; les requêtes natives MongoDB (find, aggregate) et DynamoDB (Query, Scan avec les RCU consommées et l’estimation avant de lancer, PartiQL) ; le graphe des clés étrangères. En lecture seule par défaut ; avec --write, l’édition des lignes et documents après déverrouillage, chaque écriture confirmée. Via un petit pont local : vos données et vos mots de passe ne passent jamais par ce site.</p>
+    <ToolIntro lang="fr" mark="🗄️" title="Bases de données" lead="PostgreSQL, MySQL, SQLite, MongoDB, DynamoDB et Redis dans la même fenêtre. Vos données et vos mots de passe ne passent jamais par ce site."
+      text={`Vos bases, ouvertes depuis cette page : PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB et Redis. Un gestionnaire de connexions (mots de passe saisis une fois et gardés par le pont, ou lus dans ~/.pgpass, ~/.my.cnf et vos variables d’environnement ; tunnel SSH ou SSM au besoin) ; l’arbre du schéma (bases, schémas, tables, vues, colonnes, index, clés étrangères, collections avec les types de leurs champs, clés Redis groupées par préfixe) ; un éditeur avec coloration et complétion des tables et colonnes ; les résultats paginés, triables, en tableau ou en documents, exportables en CSV ou JSON ; EXPLAIN et EXPLAIN ANALYZE avec le plan ; les requêtes natives MongoDB (find, aggregate) et DynamoDB (Query, Scan avec les RCU consommées et l’estimation avant de lancer, PartiQL) ; le graphe des clés étrangères. En lecture seule par défaut ; avec --write, l’édition des lignes et documents après déverrouillage, chaque écriture confirmée. Via un petit pont local : vos données et vos mots de passe ne passent jamais par ce site.`} />
+    <ToolMap label="La boutique de démonstration : d’un client aux produits qu’il a commandés" links={[['customers', 'orders', 'lit'], ['orders', 'items', 'lit'], ['items', 'products', 'lit'], ['customers', 'reviews'], ['reviews', 'products']]} nodes={{
+      customers: { at: [0, 0], name: 'customers', text: '120 lignes' }, orders: { at: [1, 0], name: 'orders', text: '600 lignes' }, items: { at: [2, 0], name: 'order_items', text: '1 731 lignes', state: 'on' },
+      reviews: { at: [1, 1], name: 'reviews', text: '250 lignes' }, products: { at: [2, 1], name: 'products', text: '64 lignes' },
+    }} />
     <DbExplorer lang="fr" />
   </main>
 </Layout>

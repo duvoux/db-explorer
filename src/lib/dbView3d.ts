@@ -6,6 +6,7 @@ import { isLite, whenSized, QUALITIES, savedQuality, saveQuality, type Quality }
 import type { Cluster3DScene, Flow3D, Node3D, Pick3D, Pod3D, World } from './k8s3dScene';
 import type { SphereGraph, SphereItem, Selection } from './sphereGraph';
 import type { Relations } from './db';
+import { label } from './toolLook';
 
 type Lang = 'fr' | 'en' | 'es';
 export type SchemaMode = '3d' | 'sphere';
@@ -60,8 +61,8 @@ export class DbSchema3D {
       <div data-stage3d class="relative border border-terminal-green/30 rounded overflow-hidden bg-black">
         <canvas data-canvas tabindex="0" aria-label="3D schema" class="block w-full outline-none touch-none" style="height: 62vh"></canvas>
         <div class="absolute right-2 top-2 flex gap-1">
-          <button data-act="home" type="button" class="${btn} bg-black/60">⌂ ${T.home}</button>
-          <button data-act="full" type="button" class="${btn} bg-black/60">⛶ ${T.full}</button>
+          <button data-act="home" type="button" class="${btn} bg-black/60">${label(`⌂ ${T.home}`)}</button>
+          <button data-act="full" type="button" class="${btn} bg-black/60">${label(`⛶ ${T.full}`)}</button>
         </div>
         <p data-status class="absolute left-2 bottom-2 right-2 text-xs text-terminal-dim"></p>
       </div>

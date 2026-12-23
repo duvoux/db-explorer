@@ -1,6 +1,8 @@
 ---
 import Layout from '../../layouts/Layout.astro';
 import DbExplorer from '../../components/DbExplorer.astro';
+import ToolIntro from '../../components/ToolIntro.astro';
+import ToolMap from '../../components/ToolMap.astro';
 ---
 
 <Layout lang="es" title="Cliente de bases de datos" description="Cliente de bases de datos en el navegador: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB y Redis, mediante un pequeño puente local. Árbol del esquema, editor, resultados paginados, EXPLAIN, edición protegida, relaciones.">
@@ -12,8 +14,12 @@ import DbExplorer from '../../components/DbExplorer.astro';
           <a href="/en/db" class="text-xs border border-terminal-yellow/50 text-terminal-yellow hover:bg-terminal-yellow/10 px-3 py-1 rounded">English</a>
       </div>
     </div>
-    <h1 class="text-3xl text-terminal-green font-bold mb-2">🗄️ Bases de datos</h1>
-    <p class="text-terminal-dim text-sm mb-6">Sus bases, abiertas desde esta página: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB y Redis. Un gestor de conexiones (contraseñas escritas una vez y guardadas por el puente, o leídas de ~/.pgpass, ~/.my.cnf y sus variables de entorno; túnel SSH o SSM si hace falta); el árbol del esquema (bases, esquemas, tablas, vistas, columnas, índices, claves foráneas, colecciones con los tipos de sus campos, claves Redis agrupadas por prefijo); un editor con resaltado y completado de tablas y columnas; resultados paginados, ordenables, en tabla o en documentos, exportables a CSV o JSON; EXPLAIN y EXPLAIN ANALYZE con el plan; las consultas nativas de MongoDB (find, aggregate) y DynamoDB (Query, Scan con las RCU consumidas y la estimación antes de lanzarlo, PartiQL); el grafo de claves foráneas. Solo lectura por defecto; con --write, la edición de filas y documentos tras desbloquear, cada escritura confirmada. Mediante un pequeño puente local: sus datos y sus contraseñas nunca pasan por este sitio.</p>
+    <ToolIntro lang="es" mark="🗄️" title="Bases de datos" lead="PostgreSQL, MySQL, SQLite, MongoDB, DynamoDB y Redis en la misma ventana. Sus datos y contraseñas nunca pasan por este sitio."
+      text={`Sus bases, abiertas desde esta página: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB y Redis. Un gestor de conexiones (contraseñas escritas una vez y guardadas por el puente, o leídas de ~/.pgpass, ~/.my.cnf y sus variables de entorno; túnel SSH o SSM si hace falta); el árbol del esquema (bases, esquemas, tablas, vistas, columnas, índices, claves foráneas, colecciones con los tipos de sus campos, claves Redis agrupadas por prefijo); un editor con resaltado y completado de tablas y columnas; resultados paginados, ordenables, en tabla o en documentos, exportables a CSV o JSON; EXPLAIN y EXPLAIN ANALYZE con el plan; las consultas nativas de MongoDB (find, aggregate) y DynamoDB (Query, Scan con las RCU consumidas y la estimación antes de lanzarlo, PartiQL); el grafo de claves foráneas. Solo lectura por defecto; con --write, la edición de filas y documentos tras desbloquear, cada escritura confirmada. Mediante un pequeño puente local: sus datos y sus contraseñas nunca pasan por este sitio.`} />
+    <ToolMap label="La tienda de demostración: de un cliente a los productos que pidió" links={[['customers', 'orders', 'lit'], ['orders', 'items', 'lit'], ['items', 'products', 'lit'], ['customers', 'reviews'], ['reviews', 'products']]} nodes={{
+      customers: { at: [0, 0], name: 'customers', text: '120 filas' }, orders: { at: [1, 0], name: 'orders', text: '600 filas' }, items: { at: [2, 0], name: 'order_items', text: '1.731 filas', state: 'on' },
+      reviews: { at: [1, 1], name: 'reviews', text: '250 filas' }, products: { at: [2, 1], name: 'products', text: '64 filas' },
+    }} />
     <DbExplorer lang="es" />
   </main>
 </Layout>

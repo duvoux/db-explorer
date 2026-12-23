@@ -1,6 +1,8 @@
 ---
 import Layout from '../../layouts/Layout.astro';
 import DbExplorer from '../../components/DbExplorer.astro';
+import ToolIntro from '../../components/ToolIntro.astro';
+import ToolMap from '../../components/ToolMap.astro';
 ---
 
 <Layout lang="en" title="Database client" description="Database client in the browser: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB and Redis, through a small local bridge. Schema tree, editor, paged results, EXPLAIN, protected editing, relations.">
@@ -12,8 +14,12 @@ import DbExplorer from '../../components/DbExplorer.astro';
           <a href="/es/db" class="text-xs border border-terminal-yellow/50 text-terminal-yellow hover:bg-terminal-yellow/10 px-3 py-1 rounded">Español</a>
       </div>
     </div>
-    <h1 class="text-3xl text-terminal-green font-bold mb-2">🗄️ Databases</h1>
-    <p class="text-terminal-dim text-sm mb-6">Your databases, opened from this page: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB and Redis. A connection manager (passwords typed once and kept by the bridge, or read from ~/.pgpass, ~/.my.cnf and your environment variables; SSH or SSM tunnel when needed); the schema tree (databases, schemas, tables, views, columns, indexes, foreign keys, collections with their field types, Redis keys grouped by prefix); an editor with highlighting and completion of tables and columns; paged, sortable results, as a table or as documents, exportable to CSV or JSON; EXPLAIN and EXPLAIN ANALYZE with the plan; native MongoDB (find, aggregate) and DynamoDB requests (Query, Scan with the RCUs consumed and an estimate before running, PartiQL); the foreign key graph. Read-only by default; with --write, editing rows and documents once unlocked, each write confirmed. Through a small local bridge: your data and passwords never go through this site.</p>
+    <ToolIntro lang="en" mark="🗄️" title="Databases" lead="PostgreSQL, MySQL, SQLite, MongoDB, DynamoDB and Redis in the same window. Your data and passwords never go through this site."
+      text={`Your databases, opened from this page: PostgreSQL, MySQL / MariaDB, SQLite, MongoDB, DynamoDB and Redis. A connection manager (passwords typed once and kept by the bridge, or read from ~/.pgpass, ~/.my.cnf and your environment variables; SSH or SSM tunnel when needed); the schema tree (databases, schemas, tables, views, columns, indexes, foreign keys, collections with their field types, Redis keys grouped by prefix); an editor with highlighting and completion of tables and columns; paged, sortable results, as a table or as documents, exportable to CSV or JSON; EXPLAIN and EXPLAIN ANALYZE with the plan; native MongoDB (find, aggregate) and DynamoDB requests (Query, Scan with the RCUs consumed and an estimate before running, PartiQL); the foreign key graph. Read-only by default; with --write, editing rows and documents once unlocked, each write confirmed. Through a small local bridge: your data and passwords never go through this site.`} />
+    <ToolMap label="The demo shop: from a customer to the products ordered" links={[['customers', 'orders', 'lit'], ['orders', 'items', 'lit'], ['items', 'products', 'lit'], ['customers', 'reviews'], ['reviews', 'products']]} nodes={{
+      customers: { at: [0, 0], name: 'customers', text: '120 rows' }, orders: { at: [1, 0], name: 'orders', text: '600 rows' }, items: { at: [2, 0], name: 'order_items', text: '1,731 rows', state: 'on' },
+      reviews: { at: [1, 1], name: 'reviews', text: '250 rows' }, products: { at: [2, 1], name: 'products', text: '64 rows' },
+    }} />
     <DbExplorer lang="en" />
   </main>
 </Layout>

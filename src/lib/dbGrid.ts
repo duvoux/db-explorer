@@ -4,6 +4,7 @@
 // changes through the bridge after its confirmation.
 
 import { cellText, escapeHtml, tabular, type Column, type Fk, type Result } from './db';
+import { cap, g } from './toolLook';
 
 export interface GridText {
   page: (a: number, b: number, n: number) => string; prev: string; next: string; nul: string; grid: string; docs: string;
@@ -151,10 +152,10 @@ export class Grid {
     const a = this.page * this.size, b = Math.min(total, a + this.size);
     const off = this.result?.offset ?? 0;
     const server = this.onServerPage && (this.result?.truncated || off > 0 || this.result?.lastKey);
-    const pager = `<div class="db-pager">${this.docs ? `<span class="db-seg"><button type="button" data-view="grid" class="${this.view === 'grid' ? 'on' : ''}">▦ ${T.grid}</button><button type="button" data-view="docs" class="${this.view === 'docs' ? 'on' : ''}">{ } ${T.docs}</button></span>` : ''}
+    const pager = `<div class="db-pager">${this.docs ? `<span class="db-seg"><button type="button" data-view="grid" class="${this.view === 'grid' ? 'on' : ''}">${g('▦')} ${cap(T.grid)}</button><button type="button" data-view="docs" class="${this.view === 'docs' ? 'on' : ''}">${g('{ }')} ${cap(T.docs)}</button></span>` : ''}
       ${pages > 1 ? `<button type="button" data-page="-1" ${this.page ? '' : 'disabled'}>‹ ${T.prev}</button><span>${T.page(off + a + 1, off + b, total)}</span><button type="button" data-page="1" ${this.page < pages - 1 ? '' : 'disabled'}>${T.next} ›</button>` : total ? `<span>${T.page(off + 1, off + total, total)}</span>` : ''}
       ${server ? `<button type="button" data-spage="-1" ${off > 0 ? '' : 'disabled'}>⟨ ${T.prev}</button><button type="button" data-spage="1" ${this.result?.truncated || this.result?.lastKey ? '' : 'disabled'}>${T.more} ⟩</button>` : ''}</div>`;
-    if (!this.columns.length && !total) { this.box.innerHTML = `<p class="db-empty">${T.empty}</p>`; return; }
+    if (!this.columns.length && !total) { this.box.innerHTML = `<p class="db-empty">${cap(T.empty)}</p>`; return; }
     if (this.view === 'docs' && this.docs) {
       const items: string[] = [];
       for (let p = a; p < b; p++) {
@@ -164,28 +165,28 @@ export class Grid {
         const st = isNew ? ' new' : this.deleted.has(i) ? ' gone' : this.docEdits.has(i) ? ' dirty' : '';
         const nav = isNew ? [] : [
           ...(this.result?.fks ?? []).map((f, k) => (this.onFollow && f.cols.every((c) => this.linkable(doc?.[c])) ? `<button type="button" class="db-fk" data-fk="${k}" data-frow="${i}" title="${escapeHtml(T.follow ?? '')}">${escapeHtml(f.cols.join(', '))} → ${escapeHtml(f.label)}</button>` : '')),
-          this.navRefs ? `<button type="button" class="db-fk" data-refs="${i}">⇠ ${escapeHtml(T.refsBtn ?? '')}</button>` : '',
+          this.navRefs ? `<button type="button" class="db-fk" data-refs="${i}">${g('⇠')} ${escapeHtml(T.refsBtn ?? '')}</button>` : '',
         ].filter(Boolean);
-        items.push(`<li class="db-doc${st}" data-row="${i}">${this.editable && this.unlocked && !isNew ? `<span class="db-doc-acts"><button type="button" data-edit="${i}">✎ ${T.edit}</button><button type="button" data-del="${i}">${this.deleted.has(i) ? '↺ ' + T.undel : '✕ ' + T.del}</button></span>` : ''}${nav.length ? `<div class="db-doc-nav">${nav.join('')}</div>` : ''}<pre>${jsonHtml(doc)}</pre></li>`);
+        items.push(`<li class="db-doc${st}" data-row="${i}">${this.editable && this.unlocked && !isNew ? `<span class="db-doc-acts"><button type="button" data-edit="${i}">${g('✎')} ${T.edit}</button><button type="button" data-del="${i}">${this.deleted.has(i) ? `${g('↺')} ${T.undel}` : `${g('✕')} ${T.del}`}</button></span>` : ''}${nav.length ? `<div class="db-doc-nav">${nav.join('')}</div>` : ''}<pre>${jsonHtml(doc)}</pre></li>`);
       }
       this.box.innerHTML = pager + `<ul class="db-docs">${items.join('')}</ul>`;
       return;
     }
     const canEdit = this.editable && this.unlocked;
     const refs = this.navRefs;
-    const head = `<tr>${refs ? '<th class="db-nav"></th>' : ''}${canEdit ? '<th class="db-act"></th>' : ''}${this.columns.map((c, j) => `<th data-sort="${j}" title="${escapeHtml((c.type || '') + ' · ' + T.sortHint)}">${c.pk ? '🔑 ' : ''}${escapeHtml(c.name)}${this.sortCol === j ? (this.sortDir > 0 ? ' ▴' : ' ▾') : ''}</th>`).join('')}</tr>`;
+    const head = `<tr>${refs ? '<th class="db-nav"></th>' : ''}${canEdit ? '<th class="db-act"></th>' : ''}${this.columns.map((c, j) => `<th data-sort="${j}" title="${escapeHtml((c.type || '') + ' · ' + T.sortHint)}">${c.pk ? `${g('🔑')} ` : ''}${escapeHtml(c.name)}${this.sortCol === j ? (this.sortDir > 0 ? ' ▴' : ' ▾') : ''}</th>`).join('')}</tr>`;
     const body: string[] = [];
     for (let p = a; p < b; p++) {
       if (p >= this.rows.length) {
         const n = p - this.rows.length;
         const vals = this.inserts[n];
-        body.push(`<tr class="new" data-new="${n}">${refs ? '<td class="db-nav"></td>' : ''}${canEdit ? `<td class="db-act"><button type="button" data-unnew="${n}">✕</button></td>` : ''}${this.columns.map((c) => `<td data-ncol="${escapeHtml(c.name)}">${vals[c.name] === undefined ? '<span class="db-null">default</span>' : this.cell(vals[c.name])}</td>`).join('')}</tr>`);
+        body.push(`<tr class="new" data-new="${n}">${refs ? '<td class="db-nav"></td>' : ''}${canEdit ? `<td class="db-act"><button type="button" data-unnew="${n}">${g('✕')}</button></td>` : ''}${this.columns.map((c) => `<td data-ncol="${escapeHtml(c.name)}">${vals[c.name] === undefined ? '<span class="db-null">default</span>' : this.cell(vals[c.name])}</td>`).join('')}</tr>`);
         continue;
       }
       const i = this.order[p];
       const ed = this.edits.get(i);
       const gone = this.deleted.has(i);
-      body.push(`<tr data-row="${i}" class="${gone ? 'gone' : ed || this.docEdits.has(i) ? 'dirty' : ''}">${refs ? `<td class="db-nav"><button type="button" data-refs="${i}" title="${escapeHtml(T.refsBtn ?? '')}">⇠</button></td>` : ''}${canEdit ? `<td class="db-act"><button type="button" data-del="${i}" title="${gone ? T.undel : T.del}">${gone ? '↺' : '✕'}</button>${this.docs ? `<button type="button" data-edit="${i}" title="${T.edit}">✎</button>` : ''}</td>` : ''}${this.rows[i].map((v, j) => {
+      body.push(`<tr data-row="${i}" class="${gone ? 'gone' : ed || this.docEdits.has(i) ? 'dirty' : ''}">${refs ? `<td class="db-nav"><button type="button" data-refs="${i}" title="${escapeHtml(T.refsBtn ?? '')}">${g('⇠')}</button></td>` : ''}${canEdit ? `<td class="db-act"><button type="button" data-del="${i}" title="${gone ? T.undel : T.del}">${g(gone ? '↺' : '✕')}</button>${this.docs ? `<button type="button" data-edit="${i}" title="${T.edit}">${g('✎')}</button>` : ''}</td>` : ''}${this.rows[i].map((v, j) => {
         const name = this.columns[j].name;
         const changed = ed && name in ed;
         const shown = changed ? ed![name] : this.docs && this.docEdits.has(i) ? this.docEdits.get(i)[name] : v;
